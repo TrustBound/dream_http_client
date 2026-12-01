@@ -5,6 +5,21 @@ All notable changes to `dream_http_client` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.0.1] - 2026-12-01
+
+### Fixed
+
+- A stream now fails at once when the gun process of its connection stops.
+  Before, a stream read with `stream_yielder` or the `on_stream_chunk`
+  callbacks heard nothing. It waited until the request timeout, then failed
+  with `TimedOut`. Now the
+  stream fails with `TransportFailure(ProcessDown(reason))` as soon as the
+  process stops, the same error `send` returns for the same failure. gun
+  tells a stream about a closed socket with `gun_error`, which already
+  worked. A gun process that crashes or is stopped from outside sends no
+  message of its own, so each stream now monitors its connection process,
+  as gun's guide asks of its callers.
+
 ## [6.0.0] - 2026-11-25
 
 This release was first prepared as 5.2.0 and never published. It changes four

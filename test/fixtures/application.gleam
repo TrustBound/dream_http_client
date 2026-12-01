@@ -38,3 +38,8 @@ pub fn lease_count() -> Int
 /// HTTP/1.1 and `"http2"` for HTTP/2.
 @external(erlang, "application_ffi", "connection_protocols")
 pub fn connection_protocols(port: Int) -> List(String)
+
+/// Kills the gun process of each pooled connection to `port`, as a crash
+/// inside gun would, and returns how many it killed.
+@external(erlang, "application_ffi", "kill_connections")
+pub fn kill_connections(port: Int) -> Int
