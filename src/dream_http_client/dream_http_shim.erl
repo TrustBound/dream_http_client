@@ -261,6 +261,7 @@ stream_owner_init(Request = #{timeout := TimeoutMs}, Requester) ->
     erlang:monitor(process, Requester),
     case open_streaming_response(Request) of
         {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders} ->
+            watch_connection(ConnPid),
             Owner = #owner{requester = Requester, conn = ConnPid, ref = StreamRef,
                            lease = Lease, status = Status, headers = RespHeaders, zlib = stream_zlib(RespHeaders),
                            timeout = TimeoutMs},
@@ -290,6 +291,8 @@ stream_owner_loop(Owner = #owner{requester = Requester, conn = ConnPid, ref = St
         {'DOWN', _MonitorRef, process, Requester, _Reason} ->
             %% Nobody reads the stream any more. The server can stop it.
             gun:cancel(ConnPid, StreamRef);
+        {'DOWN', _MonitorRef, process, ConnPid, Reason} ->
+            stream_owner_loop(add_events(Owner, connection_down(ConnPid, Reason)));
         {fetch_next, From} ->
             stream_owner_loop(Owner#owner{waiter = From});
         {fetch_start_headers, From} ->
@@ -308,6 +311,20 @@ stream_owner_loop(Owner = #owner{requester = Requester, conn = ConnPid, ref = St
         stream_owner_loop(Owner#owner{zlib = undefined,
                                       events = [{failed, {transport_failure, {timed_out, TimeoutMs}}}]})
     end.
+
+%% gun tells a stream about a closed socket (gun_error), but a gun process
+%% that crashes or is killed sends no message of its own. gun leaves
+%% watching the connection process to its caller ("Monitoring the
+%% connection process" in gun's guide), as gun:await does for a request.
+%% So each stream monitors the connection that serves it.
+watch_connection(ConnPid) ->
+    _ = erlang:monitor(process, ConnPid),
+    ok.
+
+%% The connection process of a stream stopped. The stream fails the way a
+%% request does when gun:await sees the same thing: ProcessDown.
+connection_down(ConnPid, Reason) ->
+    {gun_error, ConnPid, {down, Reason}}.
 
 add_events(Owner = #owner{events = Events, zlib = ZlibCtx}, Message) ->
     {NewEvents, NewZlibCtx} = stream_events(Message, ZlibCtx),
@@ -377,6 +394,7 @@ translator_init(Request = #{timeout := TimeoutMs}, StreamPid) ->
     process_flag(trap_exit, true),
     case open_streaming_response(Request) of
         {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders} ->
+            watch_connection(ConnPid),
             StreamPid ! {http, {translator_start, Status, gleam_headers(RespHeaders)}},
             Translator = {ConnPid, StreamRef, Lease, StreamPid, TimeoutMs},
             case IsFin of
@@ -405,7 +423,9 @@ translator_loop(Translator = {ConnPid, StreamRef, _Lease, StreamPid, TimeoutMs},
             translate(Translator, Message, ZlibCtx, Counts);
         {'EXIT', StreamPid, _Reason} ->
             close_zlib(ZlibCtx),
-            gun:cancel(ConnPid, StreamRef)
+            gun:cancel(ConnPid, StreamRef);
+        {'DOWN', _MonitorRef, process, ConnPid, Reason} ->
+            translate(Translator, connection_down(ConnPid, Reason), ZlibCtx, Counts)
     after wait_timeout(Credit, TimeoutMs) ->
         close_zlib(ZlibCtx),
         gun:cancel(ConnPid, StreamRef),

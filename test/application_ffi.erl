@@ -6,7 +6,7 @@
 
 -export([connection_protocols/1, restart_application/0, restart_connection_manager/0, client_log_level/0,
          send_unknown_messages/0, connection_count/0, await_connection_count/2, lease_count/0,
-         kill_stream_owner/0]).
+         kill_stream_owner/0, kill_connections/1]).
 
 restart_application() ->
     ok = application:stop(dream_http_client),
@@ -95,3 +95,12 @@ kill_and_wait(Pid) ->
     receive
         {'DOWN', MonitorRef, process, Pid, _Reason} -> ok
     end.
+
+%% Kills the gun process of each pooled connection to Port, the way a crash
+%% inside gun would end it, and waits until they stopped. A killed process
+%% sends no message of its own. Returns the number of killed connections.
+kill_connections(Port) ->
+    Connections = [Pid || {{_Scheme, _Host, P, _Protocols, _Authority, _Pool}, Pid, _, _, _}
+                              <- ets:tab2list(dream_http_client_connections), P =:= Port],
+    lists:foreach(fun kill_and_wait/1, Connections),
+    length(Connections).
