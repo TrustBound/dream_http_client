@@ -309,6 +309,9 @@ open_connection(Scheme, Host, Port, GunOpts) ->
     end,
     ConnectTimeout = maps:get(connect_timeout, GunOpts),
     Protocols = maps:get(protocols, GunOpts),
+    Http2Opts = (maps:with([keepalive, keepalive_tolerance, max_concurrent_streams,
+                            initial_connection_window_size, initial_stream_window_size,
+                            closing_timeout], GunOpts))#{notify_settings_changed => true},
     BaseOpts = #{
         transport => Transport,
         connect_timeout => ConnectTimeout,
@@ -323,9 +326,15 @@ open_connection(Scheme, Host, Port, GunOpts) ->
         tls_handshake_timeout => maps:get(tls_handshake_timeout, GunOpts),
         %% gun tells the owner (this process) about every SETTINGS frame of
         %% the server, so the pool knows its stream limit.
-        http2_opts => (maps:with([keepalive, keepalive_tolerance, max_concurrent_streams,
-                                  initial_connection_window_size, initial_stream_window_size,
-                                  closing_timeout], GunOpts))#{notify_settings_changed => true}
+        http2_opts => Http2Opts,
+        %% HTTP/1.1 connections run gun's http_opts handler, and it has its
+        %% own closing_timeout that defaults to 15000. A server that answers
+        %% Connection: close (strata answers HTTP/1.0) puts the connection in
+        %% the closing state right after the response headers, and gun then
+        %% force-closes it 15 s later even while the stream is still running:
+        %% a model turn that takes minutes died mid-prefill with a clean fin.
+        %% Carry the configured closing_timeout to HTTP/1.1 as well.
+        http_opts => maps:with([closing_timeout], GunOpts)
     },
     TlsOpts = case Transport of
         tls ->
