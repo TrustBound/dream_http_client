@@ -5,6 +5,25 @@ All notable changes to `dream_http_client` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.1.0] - Unreleased
+
+### Added
+
+- `client.transport_error_to_error(error)` maps a `TransportError` to `dream_errors.Error(TransportError)`, the error type that the Dream packages share. `TimedOut` gives `Timeout`, `ConnectFailed` gives `Unavailable`, and every other error gives `Failed`. `RemoteClosed` and `ConnectionError` give `Failed`, because the client reached the server for both of them. Each error keeps the `TransportError` as the cause. The message is text for developers and logs.
+- `dream_errors` (`>= 2.0.0 and < 3.0.0`) is a new dependency.
+
+### Fixed
+
+- HTTP/1.1 connections now get the configured `closing_timeout`. Before, the pool passed it only to the HTTP/2 options of gun, so an HTTP/1.1 connection closed 15 seconds after a server answered `Connection: close`, even while a long stream was still running.
+
+### Documentation
+
+- The errors guide shows the mapping of each `TransportError`, and why a `ResponseError` has no mapping.
+
+### Testing
+
+- 794 tests, 0 failed, 100% line coverage (1323 of 1323 lines), in 172 seconds over one run, with the coverage report on (with the mock server and the edge server). Apple M1 Max, 10 cores, 64 GB, macOS 27.2.1, OTP 29, Gleam 1.19.2.
+
 ## [6.0.1] - 2026-12-01
 
 ### Fixed
