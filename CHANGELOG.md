@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `client.to_error(error)` maps a `TransportError` to `dream_errors.Error(TransportError)`, the error type that the Dream packages share. `TimedOut` gives `Timeout`, `ConnectFailed` gives `Unavailable`, and every other error gives `Failed`. `RemoteClosed` and `ConnectionError` give `Failed`, because the client reached the server for both of them. Each error keeps the `TransportError` as the cause. The message is text for developers and logs.
-- `dream_errors` (`>= 1.0.0 and < 2.0.0`) is a new dependency.
+- `client.transport_error_to_error(error)` maps a `TransportError` to `dream_errors.Error(TransportError)`, the error type that the Dream packages share. `TimedOut` gives `Timeout`, `ConnectFailed` gives `Unavailable`, and every other error gives `Failed`. `RemoteClosed` and `ConnectionError` give `Failed`, because the client reached the server for both of them. Each error keeps the `TransportError` as the cause. The message is text for developers and logs.
+- `dream_errors` (`>= 2.0.0 and < 3.0.0`) is a new dependency.
 
 ### Documentation
 

@@ -2,20 +2,20 @@
 
 **Release Date:** not released yet
 
-This release adds `client.to_error`. It maps a `TransportError` to `dream_errors.Error`, the error type that the Dream packages share. An app that uses several Dream packages can then handle their errors with one type.
+This release adds `client.transport_error_to_error`. It maps a `TransportError` to `dream_errors.Error`, the error type that the Dream packages share. An app that uses several Dream packages can then handle their errors with one type.
 
 It is a minor version: it only adds a function and a dependency.
 
 ## Key Highlights
 
-- **`client.to_error`**: maps each `TransportError` to `dream_errors.Error`, and keeps the `TransportError` as the cause
+- **`client.transport_error_to_error`**: maps each `TransportError` to `dream_errors.Error`, and keeps the `TransportError` as the cause
 - **New dependency**: `dream_errors`, a small package with the shared error type and no other dependency than `gleam_stdlib`
 
 ## What's New
 
-### `client.to_error`
+### `client.transport_error_to_error`
 
-`client.to_error(error)` gives a `dream_errors.Error(TransportError)`:
+`client.transport_error_to_error(error)` gives a `dream_errors.Error(TransportError)`:
 
 - `TimedOut` gives `Timeout`
 - `ConnectFailed` gives `Unavailable`
@@ -23,15 +23,15 @@ It is a minor version: it only adds a function and a dependency.
 
 `RemoteClosed` and `ConnectionError` give `Failed`, not `Unavailable`, because the client reached the server for both of them. A `ResponseError` is not a `TransportError`, so it has no mapping: read its status in your app. The message is text for developers and logs. Do not show it to the users of an app.
 
-#### Write a log line for a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_to_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### Write a log line for a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_error_to_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_errors.{kind_name, message}
-import dream_http_client/client.{type TransportError, to_error}
+import dream_errors.{get_kind_name, get_message}
+import dream_http_client/client.{type TransportError, transport_error_to_error}
 
 pub fn log_line(error: TransportError) -> String {
-  let shared = to_error(error)
-  kind_name(shared) <> ": " <> message(shared)
+  let shared = transport_error_to_error(error)
+  get_kind_name(shared) <> ": " <> get_message(shared)
 }
 ```
 

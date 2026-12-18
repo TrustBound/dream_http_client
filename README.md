@@ -62,7 +62,7 @@ Every failure is a value, and every request can be stopped. [Read more](https://
 | Feature                      | What you get                                                              |
 | ---------------------------- | ------------------------------------------------------------------------- |
 | 🧾 **Typed errors**          | `SendError`, `TransportError` and `StreamFailure` tell each failure apart |
-| 🧩 **Shared errors**        | `client.to_error` maps a `TransportError` to `dream_errors.Error`, the error type of the Dream packages |
+| 🧩 **Shared errors**        | `client.transport_error_to_error` maps a `TransportError` to `dream_errors.Error`, the error type of the Dream packages |
 | ⏱️ **Timeouts and redirects** | Set the timeout, the connect timeout and `auto_redirect` for each request |
 | ✋ **Cancel a stream**       | `cancel_stream` stops an in-flight request cleanly                        |
 

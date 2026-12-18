@@ -1,25 +1,25 @@
-//// Tests for `client.to_error`, which maps each `TransportError` to the
+//// Tests for `client.transport_error_to_error`, which maps each `TransportError` to the
 //// shared error of the Dream packages.
 
 import dream_errors.{Failed, Timeout, Unavailable}
 import dream_http_client/client.{
   ConnectFailed, ConnectionError, Goaway, NoError, NoRecording, ProcessDown,
   ProtocolError, RefusedStream, RemoteClosed, StreamReset, TimedOut, Unexpected,
-  to_error,
+  transport_error_to_error,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import snippets/doc_client_to_error.{log_line}
+import snippets/doc_client_transport_error_to_error.{log_line}
 
 pub fn tests() -> TestSuite {
-  describe("client.to_error", [
+  describe("client.transport_error_to_error", [
     it("maps TimedOut to Timeout", fn() {
       // Arrange
       let error = TimedOut(timeout_ms: 5000)
 
       // Act
-      let result = to_error(error)
+      let result = transport_error_to_error(error)
 
       // Assert
       result
@@ -35,7 +35,7 @@ pub fn tests() -> TestSuite {
       let error = ConnectFailed(reason: "Connection refused")
 
       // Act
-      let result = to_error(error)
+      let result = transport_error_to_error(error)
 
       // Assert
       result
@@ -51,7 +51,7 @@ pub fn tests() -> TestSuite {
       let error = RemoteClosed
 
       // Act
-      let result = to_error(error)
+      let result = transport_error_to_error(error)
 
       // Assert
       result
@@ -67,7 +67,7 @@ pub fn tests() -> TestSuite {
       let error = ConnectionError(code: ProtocolError, description: "bad frame")
 
       // Act
-      let result = to_error(error)
+      let result = transport_error_to_error(error)
 
       // Assert
       result
@@ -83,7 +83,7 @@ pub fn tests() -> TestSuite {
       let error = StreamReset(code: RefusedStream, description: "refused")
 
       // Act
-      let result = to_error(error)
+      let result = transport_error_to_error(error)
 
       // Assert
       result
@@ -99,7 +99,7 @@ pub fn tests() -> TestSuite {
       let error = Goaway(code: NoError, description: "going away")
 
       // Act
-      let result = to_error(error)
+      let result = transport_error_to_error(error)
 
       // Assert
       result
@@ -115,7 +115,7 @@ pub fn tests() -> TestSuite {
       let error = ProcessDown(reason: "killed")
 
       // Act
-      let result = to_error(error)
+      let result = transport_error_to_error(error)
 
       // Assert
       result
@@ -131,7 +131,7 @@ pub fn tests() -> TestSuite {
       let error = Unexpected(raw: "{weird}")
 
       // Act
-      let result = to_error(error)
+      let result = transport_error_to_error(error)
 
       // Assert
       result
@@ -153,7 +153,7 @@ pub fn tests() -> TestSuite {
         )
 
       // Act
-      let result = to_error(error)
+      let result = transport_error_to_error(error)
 
       // Assert
       result

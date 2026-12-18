@@ -61,7 +61,7 @@ Here's what each `TransportError` means, and what usually helps:
 
 ### The shared error type
 
-`client.to_error(error)` maps a `TransportError` to `dream_errors.Error(TransportError)`, the error type that the Dream packages share. An app that also uses other Dream packages can then handle all their errors with one type. The `TransportError` stays whole as the cause.
+`client.transport_error_to_error(error)` maps a `TransportError` to `dream_errors.Error(TransportError)`, the error type that the Dream packages share. An app that also uses other Dream packages can then handle all their errors with one type. The `TransportError` stays whole as the cause.
 
 | `TransportError` | `dream_errors.Error` | Message |
 |:---|:---|:---|

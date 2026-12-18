@@ -497,18 +497,20 @@ pub fn transport_error_to_string(error: TransportError) -> String {
 ///
 /// ## Example
 ///
-/// ### Write a log line for a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_to_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Write a log line for a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_error_to_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_errors.{kind_name, message}
-/// import dream_http_client/client.{type TransportError, to_error}
+/// import dream_errors.{get_kind_name, get_message}
+/// import dream_http_client/client.{type TransportError, transport_error_to_error}
 ///
 /// pub fn log_line(error: TransportError) -> String {
-///   let shared = to_error(error)
-///   kind_name(shared) <> ": " <> message(shared)
+///   let shared = transport_error_to_error(error)
+///   get_kind_name(shared) <> ": " <> get_message(shared)
 /// }
 /// ```
-pub fn to_error(error: TransportError) -> Error(TransportError) {
+pub fn transport_error_to_error(
+  error: TransportError,
+) -> Error(TransportError) {
   case error {
     TimedOut(timeout_ms: ms) ->
       Timeout(
