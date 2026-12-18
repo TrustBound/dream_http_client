@@ -10,6 +10,7 @@ It is a minor version: it only adds a function and a dependency.
 
 - **`client.transport_error_to_error`**: maps each `TransportError` to `dream_errors.Error`, and keeps the `TransportError` as the cause
 - **New dependency**: `dream_errors`, a small package with the shared error type and no other dependency than `gleam_stdlib`
+- **Fix**: HTTP/1.1 connections get the configured `closing_timeout`, so a long stream from a server that answers `Connection: close` is no longer cut after 15 seconds
 
 ## What's New
 
@@ -35,9 +36,13 @@ pub fn log_line(error: TransportError) -> String {
 }
 ```
 
+## Bug Fixes
+
+- HTTP/1.1 connections now get the configured `closing_timeout`. Before, the pool passed it only to the HTTP/2 options of gun, so an HTTP/1.1 connection closed 15 seconds after a server answered `Connection: close`, even while a long stream was still running.
+
 ## Testing
 
-791 tests, 0 failed, 100% line coverage (1318 of 1318 lines), in 154 seconds over one run, with the coverage report on (with the mock server and the edge server). Apple M1 Max, 10 cores, 64 GB, macOS 26.5.1, OTP 29, Gleam 1.19.2.
+794 tests, 0 failed, 100% line coverage (1323 of 1323 lines), in 172 seconds over one run, with the coverage report on (with the mock server and the edge server). Apple M1 Max, 10 cores, 64 GB, macOS 27.2.1, OTP 29, Gleam 1.19.2.
 
 ## Upgrading
 
