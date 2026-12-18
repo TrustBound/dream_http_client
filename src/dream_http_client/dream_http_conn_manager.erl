@@ -329,10 +329,11 @@ open_connection(Scheme, Host, Port, GunOpts) ->
         http2_opts => Http2Opts,
         %% HTTP/1.1 connections run gun's http_opts handler, and it has its
         %% own closing_timeout that defaults to 15000. A server that answers
-        %% Connection: close (strata answers HTTP/1.0) puts the connection in
-        %% the closing state right after the response headers, and gun then
-        %% force-closes it 15 s later even while the stream is still running:
-        %% a model turn that takes minutes died mid-prefill with a clean fin.
+        %% Connection: close (a server that answers HTTP/1.0) puts the
+        %% connection in the closing state right after the response headers,
+        %% and gun then force-closes it 15 s later even while the stream is
+        %% still running: a stream that takes minutes ended early with a clean
+        %% fin.
         %% Carry the configured closing_timeout to HTTP/1.1 as well.
         http_opts => maps:with([closing_timeout], GunOpts)
     },
