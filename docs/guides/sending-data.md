@@ -40,16 +40,16 @@ The examples run against [dream_mock_server](https://github.com/TrustBound/dream
 
 Every function in this guide takes the API's base request as its first argument, the way [Getting started](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/getting-started.md#step-2-wrap-the-api-in-a-module-of-your-own) builds it. For the mock server, that's the `local_api` of Getting started:
 
-### The base request of the mock server <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_getting_started_api_client.gleam#L30-L37"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The base request of the mock server <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_getting_started_api_client.gleam#L30-L37"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// The base request of the API: its scheme, host and port. Every endpoint
 /// function starts from it, so one place says where the API lives.
 pub fn local_api() -> ClientRequest {
-  client.new()
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
-  |> client.port(9876)
+  new()
+  |> scheme(Http)
+  |> host("localhost")
+  |> port(9876)
 }
 ```
 
@@ -58,7 +58,7 @@ pub fn local_api() -> ClientRequest {
 | What you send | Set | Why |
 |:---|:---|:---|
 | JSON, a form, or other text | `body(text)` and a `content-type` header | `body` sends the text as UTF-8 bytes. The client doesn't guess a content type, so say what it is. |
-| A file, an image, or any bytes | `body_bits(bytes)` and a `content-type` header | The bytes go out exactly as they are. |
+| A file, an image, or any bytes | `set_body_bits(bytes)` and a `content-type` header | The bytes go out exactly as they are. |
 | A token, an API key, a user agent | `add_header(name, value)` | It adds one header and keeps the others. |
 | A fixed set of headers | `headers([Header(name, value), ...])` | It replaces every header the request had. |
 | Search terms or paging | `query(uri.query_to_string(pairs))` | `query` takes the query string as it is, so let `gleam/uri` encode the values. |
@@ -67,35 +67,34 @@ pub fn local_api() -> ClientRequest {
 
 To create something, an API usually wants a POST with a JSON body. Build the JSON with `gleam_json`, set the method and the content type, and give the text to `body`:
 
-### Create a to-do with a JSON POST <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_sending_data_create.gleam#L5-L25"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Create a to-do with a JSON POST <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_sending_data_create.gleam#L5-L24"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
   type ClientRequest, type HttpResponse, type SendError, add_header, body,
   method, path, send,
 }
-import gleam/http
-import gleam/json
+import gleam/http.{Post}
+import gleam/json.{bool, object, string, to_string}
 
 pub fn create_todo(
   api: ClientRequest,
   title: String,
 ) -> Result(HttpResponse, SendError) {
-  let todo_json =
-    json.object([#("title", json.string(title)), #("done", json.bool(False))])
+  let todo_json = object([#("title", string(title)), #("done", bool(False))])
 
   api
-  |> method(http.Post)
+  |> method(Post)
   |> path("/post")
   |> add_header("content-type", "application/json")
-  |> body(json.to_string(todo_json))
+  |> body(to_string(todo_json))
   |> send()
 }
 ```
 
 `create_todo(api, "Buy milk")` returns a response with status 201 and this body, which is the mock server telling you what it got:
 
-### The echo of the new todo <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_sending_data_create.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The echo of the new todo <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_sending_data_create.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 {"method":"POST","url":"/post","data":"{\"title\":\"Buy milk\",\"done\":false}"}
@@ -111,59 +110,53 @@ The `data` field is your JSON, byte for byte. A few things to notice:
 
 PUT, PATCH and DELETE only differ in the method and the body, so put the common part in one helper and keep each public function to a line or two:
 
-### Replace, change and delete a to-do <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_sending_data_update.gleam#L5-L49"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Replace, change and delete a to-do <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_sending_data_update.gleam#L5-L43"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
   type ClientRequest, type HttpResponse, type SendError, add_header, body,
   method, path, send,
 }
-import gleam/http
-import gleam/json
+import gleam/http.{type Method, Delete, Patch, Put}
+import gleam/json.{type Json, bool, object, string, to_string}
 
 pub fn replace_todo(
   api: ClientRequest,
   title: String,
 ) -> Result(HttpResponse, SendError) {
-  let todo_json =
-    json.object([#("title", json.string(title)), #("done", json.bool(False))])
-  send_json(api, http.Put, "/put", todo_json)
+  let todo_json = object([#("title", string(title)), #("done", bool(False))])
+  send_json(api, Put, "/put", todo_json)
 }
 
 pub fn mark_done(api: ClientRequest) -> Result(HttpResponse, SendError) {
-  send_json(
-    api,
-    http.Patch,
-    "/patch",
-    json.object([#("done", json.bool(True))]),
-  )
+  send_json(api, Patch, "/patch", object([#("done", bool(True))]))
 }
 
 pub fn delete_todo(api: ClientRequest) -> Result(HttpResponse, SendError) {
   api
-  |> method(http.Delete)
+  |> method(Delete)
   |> path("/delete")
   |> send()
 }
 
 fn send_json(
   api: ClientRequest,
-  verb: http.Method,
+  verb: Method,
   to: String,
-  payload: json.Json,
+  payload: Json,
 ) -> Result(HttpResponse, SendError) {
   api
   |> method(verb)
   |> path(to)
   |> add_header("content-type", "application/json")
-  |> body(json.to_string(payload))
+  |> body(to_string(payload))
   |> send()
 }
 ```
 
 Here's what the mock server answers to each:
 
-### The answers to the update, the patch and the delete <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_sending_data_update.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The answers to the update, the patch and the delete <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_sending_data_update.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 replace_todo(api, "Buy oat milk") -> 200 {"method":"PUT","url":"/put","data":"{\"title\":\"Buy oat milk\",\"done\":false}"}
@@ -179,14 +172,14 @@ These methods differ in one more way that matters when a connection fails. PUT a
 
 `query()` takes the part of the URL after the `?`, exactly as it'll be sent. User input such as `milk & eggs` has a space and an `&` in it, and both mean something in a URL. Let `uri.query_to_string` encode each value:
 
-### Search with an encoded query <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_sending_data_search.gleam#L5-L23"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Search with an encoded query <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_sending_data_search.gleam#L5-L23"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
   type ClientRequest, type HttpResponse, type SendError, path, query, send,
 }
-import gleam/int
-import gleam/uri
+import gleam/int.{to_string}
+import gleam/uri.{query_to_string}
 
 pub fn search_todos(
   api: ClientRequest,
@@ -194,7 +187,7 @@ pub fn search_todos(
   page: Int,
 ) -> Result(HttpResponse, SendError) {
   let query_string =
-    uri.query_to_string([#("q", words), #("page", int.to_string(page))])
+    query_to_string([#("q", words), #("page", to_string(page))])
 
   api
   |> path("/get")
@@ -205,7 +198,7 @@ pub fn search_todos(
 
 `search_todos(api, "milk & eggs", 2)` sends `/get?q=milk%20%26%20eggs&page=2`, and the mock server echoes:
 
-### The echo of the search <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_sending_data_search.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The echo of the search <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_sending_data_search.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 {"method":"GET","url":"/get","query":"q=milk%20%26%20eggs&page=2","headers":[]}
@@ -217,7 +210,7 @@ The `&` in the search term became `%26`, so the server sees one `q` value, not a
 
 Most APIs want a token in the `Authorization` header. Add it to the base request once, and every endpoint function that starts from that base sends it:
 
-### Add a token and a user agent <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_sending_data_headers.gleam#L5-L11"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Add a token and a user agent <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_sending_data_headers.gleam#L5-L11"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{type ClientRequest, add_header}
@@ -231,7 +224,7 @@ pub fn authorized(api: ClientRequest, token: String) -> ClientRequest {
 
 Here's the request head that a server receives for `api |> path("/items") |> authorized("test-token-123") |> send()`, apart from the `host` line:
 
-### The request head that the server receives <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_sending_data_headers.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The request head that the server receives <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_sending_data_headers.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 GET /items HTTP/1.1
@@ -247,27 +240,27 @@ Header names go out in lower case, whatever case you write them in. That's fine:
 
 ## Step 5: Upload bytes
 
-`body` is for text. For a file, an image or any other bytes, use `body_bits`, which sends a `BitArray` exactly as it is:
+`body` is for text. For a file, an image or any other bytes, use `set_body_bits`, which sends a `BitArray` exactly as it is:
 
-### Upload bytes <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_sending_data_upload.gleam#L5-L21"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Upload bytes <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_sending_data_upload.gleam#L5-L21"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type ClientRequest, type SendError, add_header, body_bits, method, send,
+  type ClientRequest, type SendError, add_header, method, send, set_body_bits,
 }
-import gleam/http
-import gleam/result
+import gleam/http.{Post}
+import gleam/result.{map}
 
 pub fn upload(
   api: ClientRequest,
   bytes: BitArray,
 ) -> Result(BitArray, SendError) {
   api
-  |> method(http.Post)
+  |> method(Post)
   |> add_header("content-type", "application/octet-stream")
-  |> body_bits(bytes)
+  |> set_body_bits(bytes)
   |> send()
-  |> result.map(fn(response) { response.body })
+  |> map(fn(response) { response.body })
 }
 ```
 
@@ -277,15 +270,15 @@ Sent to a server that echoes the body, `upload(api, <<137, 80, 78, 71, 0, 255>>)
 
 The response gives you more than a status and a body. `response.headers` is a list of `Header(name, value)`, and when a server refuses a request, its answer usually explains why. These two functions read both:
 
-### Read a header and explain a refusal <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_sending_data_responses.gleam#L6-L36"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Read a header and explain a refusal <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_sending_data_responses.gleam#L6-L36"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
   type HttpResponse, type SendError, RequestError, ResponseError,
-  transport_error_to_string,
+  parse_body_text, transport_error_to_string,
 }
-import gleam/int
-import gleam/list
+import gleam/int.{to_string}
+import gleam/list.{find}
 import gleam/result
 
 /// The value of a response header. gun gives header names in lower case,
@@ -294,19 +287,19 @@ pub fn header_value(
   response: HttpResponse,
   name: String,
 ) -> Result(String, Nil) {
-  list.find(response.headers, fn(header) { header.name == name })
+  find(response.headers, fn(header) { header.name == name })
   |> result.map(fn(header) { header.value })
 }
 
 /// What went wrong, with the body of the server's answer when it refused.
 pub fn explain(result: Result(HttpResponse, SendError)) -> String {
   case result {
-    Ok(response) -> "Done: " <> int.to_string(response.status)
+    Ok(response) -> "Done: " <> to_string(response.status)
     Error(ResponseError(response: response)) ->
       "Refused with "
-      <> int.to_string(response.status)
+      <> to_string(response.status)
       <> ": "
-      <> result.unwrap(client.body_text(response), "<not text>")
+      <> result.unwrap(parse_body_text(response), "<not text>")
     Error(RequestError(error: error)) ->
       "No answer: " <> transport_error_to_string(error)
   }
@@ -315,7 +308,7 @@ pub fn explain(result: Result(HttpResponse, SendError)) -> String {
 
 What they return:
 
-### What the response helpers return <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_sending_data_responses.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### What the response helpers return <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_sending_data_responses.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 header_value(response, "x-request-id")          -> Ok("req-42")      (the server sent X-Request-Id: req-42)
@@ -335,16 +328,16 @@ Two kinds of server cover everything in this guide:
 
 For your own tests, the mock server's echo is usually enough. Here's a test module for `create_todo` and `search_todos` that starts a mock server for each test, each on a port of its own. Tests run at the same time, so two tests that start a server on the same port get in each other's way. It uses [dream_test](https://hexdocs.pm/dream_test), set up as in [Getting started](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/getting-started.md#test-your-code):
 
-### Test the to-do client against a mock server <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_sending_data_testing.gleam#L6-L70"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Test the to-do client against a mock server <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_sending_data_testing.gleam#L6-L70"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_http_client/client.{host, port, scheme}
-import dream_mock_server/server
+import dream_http_client/client.{type ClientRequest, host, new, port, scheme}
+import dream_mock_server/server.{start, stop}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/http
-import gleam/result
+import gleam/http.{Http}
+import gleam/result.{map}
 import snippets/guide_sending_data_create.{create_todo}
 import snippets/guide_sending_data_search.{search_todos}
 
@@ -352,13 +345,13 @@ pub fn tests() -> TestSuite {
   describe("to-do API", [
     it("posts the new to-do as JSON", fn() {
       // Arrange
-      let assert Ok(mock) = server.start(19_974)
+      let assert Ok(mock) = start(19_974)
 
       // Act
       let answer =
         create_todo(test_api(19_974), "Buy milk")
-        |> result.map(fn(response) { #(response.status, response.body) })
-      server.stop(mock)
+        |> map(fn(response) { #(response.status, response.body) })
+      stop(mock)
 
       // Assert
       answer
@@ -375,13 +368,13 @@ pub fn tests() -> TestSuite {
     }),
     it("encodes the search words in the query", fn() {
       // Arrange
-      let assert Ok(mock) = server.start(19_977)
+      let assert Ok(mock) = start(19_977)
 
       // Act
       let answer =
         search_todos(test_api(19_977), "milk & eggs", 2)
-        |> result.map(fn(response) { response.body })
-      server.stop(mock)
+        |> map(fn(response) { response.body })
+      stop(mock)
 
       // Assert
       answer
@@ -397,9 +390,9 @@ pub fn tests() -> TestSuite {
   ])
 }
 
-fn test_api(mock_port: Int) -> client.ClientRequest {
-  client.new()
-  |> scheme(http.Http)
+fn test_api(mock_port: Int) -> ClientRequest {
+  new()
+  |> scheme(Http)
   |> host("localhost")
   |> port(mock_port)
 }
@@ -425,4 +418,4 @@ Each test compares the whole body, not just the status. A request with the wrong
 - [Getting started](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/getting-started.md): the API module and its tests, from the beginning.
 - [Testing with recorded responses](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/recording-and-playback.md): record these calls against the real API and play them back in tests.
 - [Matching requests and hiding secrets in recordings](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/request-matching-and-scrubbing.md): keep the token of Step 4 out of your recordings.
-- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/client.html): `body`, `body_bits`, `add_header`, `headers`, `query` and the rest of the request builder.
+- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/client.html): `body`, `set_body_bits`, `add_header`, `headers`, `query` and the rest of the request builder.

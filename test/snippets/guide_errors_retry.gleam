@@ -15,7 +15,7 @@ pub fn send_with_retry(
   wait_ms: Int,
 ) -> Outcome {
   let outcome = classify(send(request))
-  let may_repeat = attempts > 1 && is_safe_to_repeat(get_method(request))
+  let may_repeat = can_retry(request, attempts)
   case outcome, may_repeat {
     TryLater(..), True -> {
       sleep(wait_ms)
@@ -29,4 +29,8 @@ pub fn send_with_retry(
 /// same effect as sending it once.
 fn is_safe_to_repeat(method: Method) -> Bool {
   contains([Get, Head, Options, Trace, Put, Delete], method)
+}
+
+fn can_retry(request: ClientRequest, attempts: Int) -> Bool {
+  attempts > 1 && is_safe_to_repeat(get_method(request))
 }

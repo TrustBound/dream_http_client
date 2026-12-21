@@ -143,11 +143,7 @@ fn shown_failure(result: Result(HttpResponse, SendError)) -> String {
 fn shown_reason(written: String) -> String {
   let unknown_ca = "{tls_alert,{unknown_ca,"
   let reason = without_line_breaks(written)
-  case starts_with(reason, unknown_ca), split(reason, "\"") {
-    True, _ -> unknown_ca <> "..."
-    False, [before, _path, after] -> before <> "\"<the full path>\"" <> after
-    False, _ -> reason
-  }
+  format_reason(reason, unknown_ca)
 }
 
 /// The reason without the line breaks and the indentation that Erlang
@@ -157,5 +153,13 @@ fn without_line_breaks(reason: String) -> String {
   case split(reason, "\n") {
     [first, ..rest] -> concat([first, ..map(rest, trim_start)])
     [] -> reason
+  }
+}
+
+fn format_reason(reason: String, unknown_ca: String) -> String {
+  case starts_with(reason, unknown_ca), split(reason, "\"") {
+    True, _ -> unknown_ca <> "..."
+    False, [before, _path, after] -> before <> "\"<the full path>\"" <> after
+    False, _ -> reason
   }
 }

@@ -9,9 +9,9 @@
 import dream_http_client/client.{
   type ClientRequest, type Header, type StreamFailure, Header, HttpFailure,
   HttpResponse, StreamEnd, StreamError, StreamStart, TimedOut, TransportFailure,
-  cancel_stream, cancel_stream_handle, is_stream_active, on_stream_chunk,
-  on_stream_end, on_stream_error, on_stream_start, start_stream, stream_to,
-  stream_yielder, timeout,
+  is_stream_active, set_chunk_handler, set_end_handler, set_error_handler,
+  set_start_handler, start_inbox_stream, start_stream, stop_stream,
+  stop_stream_handle, stream_yielder, timeout,
 }
 import dream_http_client/recorder.{
   type Recorder, Playback, directory, mode, new, start, stop,
@@ -76,7 +76,7 @@ pub fn tests() -> TestSuite {
         let request = get("/text") |> client.recorder(rec)
 
         // Act
-        let assert Ok(_handle) = start_stream(callback_request(request, events))
+        let _handle = start_stream(callback_request(request, events))
         let received = take_then_drain(events, 1)
         let assert Ok(Nil) = stop(rec)
 
@@ -93,7 +93,7 @@ pub fn tests() -> TestSuite {
         let request = get("/text") |> client.recorder(rec)
 
         // Act
-        let assert Ok(request_id) = stream_to(request, inbox)
+        let request_id = start_inbox_stream(request, inbox)
         let received = take_then_drain(inbox, 1)
         let assert Ok(Nil) = stop(rec)
 
@@ -133,7 +133,7 @@ pub fn tests() -> TestSuite {
         let request = get("/text") |> client.recorder(rec)
 
         // Act
-        let assert Ok(request_id) = stream_to(request, inbox)
+        let request_id = start_inbox_stream(request, inbox)
         let received = take_then_drain(inbox, 1)
         let assert Ok(Nil) = stop(rec)
 
@@ -162,7 +162,7 @@ pub fn tests() -> TestSuite {
         let assert Ok(Nil) = stop(rec)
 
         // Assert
-        #(items, elapsed >= 300 && elapsed < 2000)
+        #(items, is_in_window(elapsed, 300, 2000))
         |> should
         |> be_equal(#([Ok(<<"a">>), Ok(<<"b">>), Ok(<<"c">>)], True))
         |> or_fail_with("The chunks should come in order after 300 ms")
@@ -175,13 +175,13 @@ pub fn tests() -> TestSuite {
         let started = now_milliseconds()
 
         // Act
-        let assert Ok(_handle) = start_stream(callback_request(request, events))
+        let _handle = start_stream(callback_request(request, events))
         let received = mailbox.take(events, 5, 5000)
         let elapsed = now_milliseconds() - started
         let assert Ok(Nil) = stop(rec)
 
         // Assert
-        #(received, elapsed >= 300 && elapsed < 2000)
+        #(received, is_in_window(elapsed, 300, 2000))
         |> should
         |> be_equal(#(
           [
@@ -204,13 +204,13 @@ pub fn tests() -> TestSuite {
         let started = now_milliseconds()
 
         // Act
-        let assert Ok(request_id) = stream_to(request, inbox)
+        let request_id = start_inbox_stream(request, inbox)
         let received = mailbox.take(inbox, 5, 5000)
         let elapsed = now_milliseconds() - started
         let assert Ok(Nil) = stop(rec)
 
         // Assert
-        #(received, elapsed >= 300 && elapsed < 2000)
+        #(received, is_in_window(elapsed, 300, 2000))
         |> should
         |> be_equal(#(
           [
@@ -239,18 +239,18 @@ pub fn tests() -> TestSuite {
         let request =
           get("/text")
           |> client.recorder(rec)
-          |> on_stream_chunk(fn(_data) { sleep(300) })
-          |> on_stream_end(fn(_headers) { send(ended, True) })
+          |> set_chunk_handler(fn(_data) { sleep(300) })
+          |> set_end_handler(fn(_headers) { send(ended, True) })
         let started = now_milliseconds()
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let end = receive(ended, 5000)
         let elapsed = now_milliseconds() - started
         let assert Ok(Nil) = stop(rec)
 
         // Assert
-        #(end, elapsed >= 900 && elapsed < 1400)
+        #(end, is_in_window(elapsed, 900, 1400))
         |> should
         |> be_equal(#(Ok(True), True))
         |> or_fail_with(
@@ -290,7 +290,7 @@ pub fn tests() -> TestSuite {
           |> timeout(100)
 
         // Act
-        let assert Ok(_handle) = start_stream(callback_request(request, events))
+        let _handle = start_stream(callback_request(request, events))
         let received = take_then_drain(events, 3)
         let assert Ok(Nil) = stop(rec)
 
@@ -310,7 +310,7 @@ pub fn tests() -> TestSuite {
           |> timeout(100)
 
         // Act
-        let assert Ok(request_id) = stream_to(request, inbox)
+        let request_id = start_inbox_stream(request, inbox)
         let received = take_then_drain(inbox, 3)
         let assert Ok(Nil) = stop(rec)
 
@@ -331,11 +331,11 @@ pub fn tests() -> TestSuite {
         let rec = playback_recorder("playback_cancel_stream_to", long_stream())
         let inbox = new_subject()
         let request = get("/text") |> client.recorder(rec)
-        let assert Ok(request_id) = stream_to(request, inbox)
+        let request_id = start_inbox_stream(request, inbox)
         let first = mailbox.take(inbox, 2, 5000)
 
         // Act
-        cancel_stream(request_id)
+        stop_stream(request_id)
         let rest = drain(inbox)
         let alive = is_alive(of(request_id))
         let assert Ok(Nil) = stop(rec)
@@ -357,11 +357,11 @@ pub fn tests() -> TestSuite {
         let rec = playback_recorder("playback_cancel_start", long_stream())
         let events = new_subject()
         let request = get("/text") |> client.recorder(rec)
-        let assert Ok(handle) = start_stream(callback_request(request, events))
+        let handle = start_stream(callback_request(request, events))
         let first = mailbox.take(events, 2, 5000)
 
         // Act
-        cancel_stream_handle(handle)
+        stop_stream_handle(handle)
         let rest = drain(events)
         let active = is_stream_active(handle)
         let assert Ok(Nil) = stop(rec)
@@ -425,10 +425,10 @@ fn callback_request(
   events: Subject(CallbackEvent),
 ) -> ClientRequest {
   request
-  |> on_stream_start(fn(headers) { send(events, Started(headers)) })
-  |> on_stream_chunk(fn(data) { send(events, Received(data)) })
-  |> on_stream_end(fn(headers) { send(events, Ended(headers)) })
-  |> on_stream_error(fn(failure) { send(events, Failed(failure)) })
+  |> set_start_handler(fn(headers) { send(events, Started(headers)) })
+  |> set_chunk_handler(fn(data) { send(events, Received(data)) })
+  |> set_end_handler(fn(headers) { send(events, Ended(headers)) })
+  |> set_error_handler(fn(failure) { send(events, Failed(failure)) })
 }
 
 // The first `count` messages on `subject`, then every message that follows
@@ -438,11 +438,11 @@ fn take_then_drain(subject: Subject(a), count: Int) -> List(a) {
   append(first, drain(subject))
 }
 
-// Starts a stream_to() playback, waits for its first chunk, sends the
+// Starts a start_inbox_stream() playback, waits for its first chunk, sends the
 // stream process to `reply` and stops.
 fn stream_then_stop(request: ClientRequest, reply: Subject(Pid)) -> Nil {
   let inbox = new_subject()
-  let assert Ok(request_id) = stream_to(request, inbox)
+  let request_id = start_inbox_stream(request, inbox)
   let assert [_start, _chunk] = mailbox.take(inbox, 2, 5000)
   send(reply, of(request_id))
 }
@@ -526,3 +526,7 @@ fn now_milliseconds() -> Int {
 
 @external(erlang, "erlang", "monotonic_time")
 fn monotonic_time(unit: Atom) -> Int
+
+fn is_in_window(elapsed: Int, low: Int, high: Int) -> Bool {
+  elapsed >= low && elapsed < high
+}

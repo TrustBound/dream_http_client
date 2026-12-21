@@ -4,21 +4,22 @@
 //// base request can carry.
 
 import dream_http_client/client.{
-  type ClientRequest, type SendError, RequestError, ResponseError, body_text,
-  path, send, transport_error_to_string,
+  type ClientRequest, type SendError, RequestError, ResponseError,
+  parse_body_text, path, send, transport_error_to_string,
 }
 import dream_http_client/recorder.{
-  type Mode, type Recorder, directory, mode, new, start,
+  type Mode, type Recorder, type RecorderError, directory, mode, new, start,
 }
 import gleam/int.{to_string}
-import gleam/result.{map_error, replace_error, try}
+import gleam/result.{map_error, try}
+import gleam/string.{inspect}
 
 /// Starts a recorder in `recorder_mode` (`Record`, `Playback` or
 /// `Passthrough`) that keeps its recordings in `recordings`.
 pub fn start_recorder(
   recorder_mode: Mode,
   recordings: String,
-) -> Result(Recorder, String) {
+) -> Result(Recorder, RecorderError) {
   new()
   |> directory(recordings)
   |> mode(recorder_mode)
@@ -34,7 +35,7 @@ pub fn fetch_text(api: ClientRequest) -> Result(String, String) {
     |> send()
     |> map_error(describe_send_error),
   )
-  body_text(response) |> replace_error("The body is not text")
+  parse_body_text(response) |> map_error(inspect)
 }
 
 fn describe_send_error(error: SendError) -> String {

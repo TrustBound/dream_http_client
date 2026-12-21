@@ -36,6 +36,10 @@ fn classify_status(response: HttpResponse) -> Outcome {
 
 fn classify_transport(error: TransportError) -> Outcome {
   let reason = transport_error_to_string(error)
+  classify_reason(error, reason)
+}
+
+fn classify_reason(error: TransportError, reason: String) -> Outcome {
   case error {
     ConnectFailed(..) | TimedOut(..) | RemoteClosed | Goaway(..) ->
       TryLater(reason: reason)

@@ -10,8 +10,8 @@
 //// connection of the stream under test.
 
 import dream_http_client/client.{
-  ProcessDown, TransportFailure, configure_transport, idle_timeout,
-  on_stream_chunk, on_stream_error, start_stream, stream_yielder, timeout,
+  ProcessDown, TransportFailure, apply_transport_config, set_chunk_handler,
+  set_error_handler, set_idle_timeout, start_stream, stream_yielder, timeout,
   transport_config,
 }
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
@@ -56,9 +56,9 @@ pub fn tests() -> TestSuite {
         let request =
           get("/stream/slow")
           |> timeout(10_000)
-          |> on_stream_chunk(fn(chunk) { send(chunks, chunk) })
-          |> on_stream_error(fn(failure) { send(failures, failure) })
-        let assert Ok(_handle) = start_stream(request)
+          |> set_chunk_handler(fn(chunk) { send(chunks, chunk) })
+          |> set_error_handler(fn(failure) { send(failures, failure) })
+        let _handle = start_stream(request)
         let assert Ok(_first_chunk) = receive(chunks, 5000)
         let _killed = kill_connections(port())
 
@@ -78,13 +78,13 @@ pub fn tests() -> TestSuite {
       // Arrange
       restart_application()
       transport_config()
-      |> idle_timeout(200)
-      |> configure_transport()
+      |> set_idle_timeout(200)
+      |> apply_transport_config()
       let request = get("/stream/slow") |> timeout(10_000)
 
       // Act
       let last_item = stream_yielder(request) |> to_list |> last
-      transport_config() |> configure_transport()
+      transport_config() |> apply_transport_config()
 
       // Assert
       last_item

@@ -1,10 +1,10 @@
-//// A new `idle_timeout` applies at once: the idle check that was scheduled
+//// A new `set_idle_timeout` applies at once: the idle check that was scheduled
 //// with the old value (60 seconds by default) does not delay it. These
 //// tests change the global transport configuration, so they run with the
 //// other lifecycle suites, one test at a time.
 
 import dream_http_client/client.{
-  configure_transport, idle_timeout, send, transport_config,
+  apply_transport_config, send, set_idle_timeout, transport_config,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -34,13 +34,13 @@ pub fn tests() -> TestSuite {
       // Arrange
       restart_application()
       transport_config()
-      |> idle_timeout(200)
-      |> configure_transport()
+      |> set_idle_timeout(200)
+      |> apply_transport_config()
 
       // Act
       let _response = send(get("/text"))
       let count = await_connection_count(0, 3000)
-      configure_transport(transport_config())
+      apply_transport_config(transport_config())
 
       // Assert
       count

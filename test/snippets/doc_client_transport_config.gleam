@@ -1,10 +1,11 @@
 import dream_http_client/client.{
-  configure_transport, idle_timeout, max_connections, transport_config,
+  apply_transport_config, set_idle_timeout, set_max_connections,
+  transport_config,
 }
 
 pub fn configure_pool() -> Nil {
   transport_config()
-  |> max_connections(200)
-  |> idle_timeout(120_000)
-  |> configure_transport()
+  |> set_max_connections(200)
+  |> set_idle_timeout(120_000)
+  |> apply_transport_config()
 }

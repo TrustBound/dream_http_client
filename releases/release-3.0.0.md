@@ -11,7 +11,7 @@ dream_http_client 3.0.0 redesigns the streaming API with process isolation and c
 - 💾 **Auto-Save Recordings** - Recordings saved immediately when captured
 - 📚 **Enhanced Documentation** - World-class hexdocs and tested snippets
 
-## What's Changed
+## What's New
 
 ### Redesigned Streaming API (BREAKING)
 

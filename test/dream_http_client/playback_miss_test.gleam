@@ -7,9 +7,9 @@
 import dream_http_client/client.{
   type ClientRequest, type StreamFailure, type StreamMessage,
   type TransportError, Chunk, NoRecording, RequestError, StreamEnd, StreamError,
-  StreamStart, TransportFailure, on_stream_chunk, on_stream_end, on_stream_error,
-  on_stream_start, query, start_stream, stream_to, stream_yielder,
-  transport_error_to_string,
+  StreamStart, TransportFailure, query, set_chunk_handler, set_end_handler,
+  set_error_handler, set_start_handler, start_inbox_stream, start_stream,
+  stream_yielder, transport_error_to_string,
 }
 import dream_http_client/recorder.{Playback, Record, directory, mode, new, start}
 import dream_test/matchers.{be_equal, or_fail_with, should}
@@ -76,22 +76,21 @@ pub fn tests() -> TestSuite {
         let events = new_subject()
         let request =
           playback_request(port, "start_stream")
-          |> on_stream_start(fn(_headers) { process.send(events, Started) })
-          |> on_stream_chunk(fn(_data) { process.send(events, ChunkArrived) })
-          |> on_stream_end(fn(_headers) { process.send(events, Ended) })
-          |> on_stream_error(fn(failure) {
+          |> set_start_handler(fn(_headers) { process.send(events, Started) })
+          |> set_chunk_handler(fn(_data) { process.send(events, ChunkArrived) })
+          |> set_end_handler(fn(_headers) { process.send(events, Ended) })
+          |> set_error_handler(fn(failure) {
             process.send(events, Failed(failure))
           })
 
         // Act
-        let started = start_stream(request) |> result.replace(Nil)
+        let _handle = start_stream(request)
         let received = collect(events, [])
 
         // Assert
-        #(started, received, requests_received(port))
+        #(received, requests_received(port))
         |> should
         |> be_equal(#(
-          Ok(Nil),
           [Failed(TransportFailure(no_recording(port, "start_stream")))],
           0,
         ))
@@ -103,16 +102,14 @@ pub fn tests() -> TestSuite {
         let inbox = new_subject()
 
         // Act
-        let started =
-          stream_to(playback_request(port, "stream_to"), inbox)
-          |> result.replace(Nil)
+        let _request_id =
+          start_inbox_stream(playback_request(port, "stream_to"), inbox)
         let received = collect_messages(inbox, [])
 
         // Assert
-        #(started, received, requests_received(port))
+        #(received, requests_received(port))
         |> should
         |> be_equal(#(
-          Ok(Nil),
           [Failed(TransportFailure(no_recording(port, "stream_to")))],
           0,
         ))

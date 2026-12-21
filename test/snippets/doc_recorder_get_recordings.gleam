@@ -1,6 +1,6 @@
 import dream_http_client/client.{host, path, port, scheme, send}
 import dream_http_client/recorder.{
-  Record, directory, get_recordings, mode, start,
+  Record, directory, format_recorder_error, get_recordings, mode, start,
 }
 import gleam/http.{Http}
 import gleam/int.{to_string}
@@ -13,7 +13,8 @@ pub fn count_captured(mocks_directory: String) -> Result(String, String) {
     recorder.new()
     |> directory(mocks_directory)
     |> mode(Record)
-    |> start(),
+    |> start()
+    |> map_error(format_recorder_error),
   )
 
   use _response <- map(

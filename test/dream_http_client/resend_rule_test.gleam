@@ -10,8 +10,8 @@
 import dream_http_client/client.{
   type ClientRequest, type HttpResponse, type SendError, type StreamFailure,
   type StreamMessage, Goaway, Http2Only, NoError, ProcessDown, RemoteClosed,
-  RequestError, StreamError, TransportFailure, body, on_stream_error, protocols,
-  start_stream, stream_to, stream_yielder, timeout,
+  RequestError, StreamError, TransportFailure, body, protocols,
+  set_error_handler, start_inbox_stream, start_stream, stream_yielder, timeout,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -333,14 +333,11 @@ fn start_stream_and_count(
   method: Method,
 ) -> #(Result(StreamFailure, Nil), Int) {
   let failures = new_subject()
-  let started =
+  let _started =
     request(port, method)
-    |> on_stream_error(fn(failure) { process.send(failures, failure) })
+    |> set_error_handler(fn(failure) { process.send(failures, failure) })
     |> start_stream()
-  let failure = case started {
-    Ok(_handle) -> receive(failures, 5000)
-    Error(_reason) -> Error(Nil)
-  }
+  let failure = receive(failures, 5000)
   #(failure, requests_received(port))
 }
 
@@ -349,11 +346,8 @@ fn stream_to_and_count(
   method: Method,
 ) -> #(Result(StreamFailure, Nil), Int) {
   let inbox = new_subject()
-  let started = request(port, method) |> stream_to(inbox)
-  let failure = case started {
-    Ok(_request_id) -> receive_failure(inbox)
-    Error(_reason) -> Error(Nil)
-  }
+  let _started = request(port, method) |> start_inbox_stream(inbox)
+  let failure = receive_failure(inbox)
   #(failure, requests_received(port))
 }
 

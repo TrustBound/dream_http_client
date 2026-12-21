@@ -1,17 +1,15 @@
-//// Tests for stream_to() and cancel_stream(): message-based streaming to a
+//// Tests for start_inbox_stream() and stop_stream(): message-based streaming to a
 //// typed inbox.
 
 import dream_http_client/client.{
-  type ClientRequest, type StreamMessage, ConnectFailed, Header, StreamEnd,
-  StreamError, StreamStart, TimedOut, TransportFailure, cancel_stream,
-  stream_failure_to_string, stream_to, timeout,
+  type ClientRequest, type RequestId, type StreamMessage, ConnectFailed, Header,
+  StreamEnd, StreamError, StreamStart, TimedOut, TransportFailure,
+  start_inbox_stream, stop_stream, stream_failure_to_string, timeout,
 }
 import dream_http_client/recorder.{
   Playback, Record, directory, mode, new, start, stop,
 }
-import dream_http_client/recording.{
-  BlockingResponse, Recording, StreamingResponse,
-}
+import dream_http_client/recording.{Recording, StreamingResponse}
 import dream_http_client/storage.{load_recordings, save_recording_immediately}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -19,7 +17,7 @@ import dream_test/unit.{describe, group, it}
 import fixtures/edge_server.{with}
 import fixtures/mailbox.{drain, take}
 import fixtures/mock_server.{closed_port, get}
-import fixtures/recorded.{text_request}
+import fixtures/recorded.{get_streamed_response, text_request}
 import fixtures/stream_process.{of}
 import fixtures/temp_directory
 import gleam/bit_array.{concat}
@@ -37,7 +35,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         use port <- with("trailers")
         let inbox = new_subject()
-        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
+        let request_id = start_inbox_stream(edge_server.request(port), inbox)
 
         // Act
         let messages = take(inbox, 3, 5000)
@@ -67,7 +65,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         use port <- with("chunks")
         let inbox = new_subject()
-        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
+        let request_id = start_inbox_stream(edge_server.request(port), inbox)
 
         // Act
         let messages = take(inbox, 5, 5000)
@@ -98,7 +96,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         use port <- with("empty")
         let inbox = new_subject()
-        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
+        let request_id = start_inbox_stream(edge_server.request(port), inbox)
 
         // Act
         let messages = take(inbox, 2, 5000)
@@ -125,7 +123,7 @@ pub fn tests() -> TestSuite {
       it("sends exactly one StreamError when the connection is refused", fn() {
         // Arrange
         let inbox = new_subject()
-        let assert Ok(request_id) = stream_to(closed_port("/"), inbox)
+        let request_id = start_inbox_stream(closed_port("/"), inbox)
 
         // Act
         let first = receive(inbox, 20_000)
@@ -150,7 +148,7 @@ pub fn tests() -> TestSuite {
         use port <- with("stall_body")
         let inbox = new_subject()
         let request = edge_server.request(port) |> timeout(300)
-        let assert Ok(request_id) = stream_to(request, inbox)
+        let request_id = start_inbox_stream(request, inbox)
 
         // Act
         let messages = take(inbox, 2, 5000)
@@ -212,11 +210,11 @@ pub fn tests() -> TestSuite {
         use port <- with("stall_body")
         let inbox = new_subject()
         let request = edge_server.request(port) |> timeout(1000)
-        let assert Ok(request_id) = stream_to(request, inbox)
+        let request_id = start_inbox_stream(request, inbox)
         let assert Ok(StreamStart(..)) = receive(inbox, 5000)
 
         // Act
-        cancel_stream(request_id)
+        stop_stream(request_id)
         let after_cancel = receive(inbox, 2500)
 
         // Assert
@@ -229,11 +227,11 @@ pub fn tests() -> TestSuite {
         // Arrange
         use port <- with("stall_body")
         let inbox = new_subject()
-        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
+        let request_id = start_inbox_stream(edge_server.request(port), inbox)
         let stream_pid = of(request_id)
 
         // Act
-        cancel_stream(request_id)
+        stop_stream(request_id)
 
         // Assert
         is_alive(stream_pid)
@@ -245,7 +243,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         use port <- with("empty")
         let inbox = new_subject()
-        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
+        let request_id = start_inbox_stream(edge_server.request(port), inbox)
         let stream_monitor = monitor(of(request_id))
         let assert Ok(Nil) =
           new_selector()
@@ -253,7 +251,7 @@ pub fn tests() -> TestSuite {
           |> selector_receive(5000)
 
         // Act
-        let value = cancel_stream(request_id)
+        let value = stop_stream(request_id)
 
         // Assert
         value
@@ -265,11 +263,11 @@ pub fn tests() -> TestSuite {
         // Arrange
         use port <- with("stall_body")
         let inbox = new_subject()
-        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
+        let request_id = start_inbox_stream(edge_server.request(port), inbox)
 
         // Act
-        let first = cancel_stream(request_id)
-        let second = cancel_stream(request_id)
+        let first = stop_stream(request_id)
+        let second = stop_stream(request_id)
 
         // Assert
         #(first, second)
@@ -289,7 +287,7 @@ pub fn tests() -> TestSuite {
         let request = edge_server.request(port) |> timeout(1000)
         let owner =
           spawn_unlinked(fn() {
-            let assert Ok(request_id) = stream_to(request, inbox)
+            let request_id = start_inbox_stream(request, inbox)
             send(request_ids, request_id)
             sleep_forever()
           })
@@ -318,32 +316,18 @@ pub fn tests() -> TestSuite {
         use chunks_port <- with("chunks")
         use trailers_port <- with("trailers")
         let inbox = new_subject()
-        let assert Ok(chunks_id) =
-          stream_to(edge_server.request(chunks_port), inbox)
-        let assert Ok(trailers_id) =
-          stream_to(edge_server.request(trailers_port), inbox)
+        let chunks_id =
+          start_inbox_stream(edge_server.request(chunks_port), inbox)
+        let trailers_id =
+          start_inbox_stream(edge_server.request(trailers_port), inbox)
 
         // Act
         let messages = take(inbox, 8, 5000)
         let chunks_body =
-          filter_map(messages, fn(message) {
-            case message {
-              client.Chunk(request_id: request_id, data: data)
-                if request_id == chunks_id
-              -> Ok(data)
-              _ -> Error(Nil)
-            }
-          })
+          filter_map(messages, get_stream_data(_, chunks_id))
           |> concat
         let trailers_body =
-          filter_map(messages, fn(message) {
-            case message {
-              client.Chunk(request_id: request_id, data: data)
-                if request_id == trailers_id
-              -> Ok(data)
-              _ -> Error(Nil)
-            }
-          })
+          filter_map(messages, get_stream_data(_, trailers_id))
           |> concat
 
         // Assert
@@ -361,25 +345,14 @@ pub fn tests() -> TestSuite {
         use port <- with("chunks")
         let inbox = new_subject()
         let request = edge_server.request(port) |> client.recorder(rec)
-        let assert Ok(_request_id) = stream_to(request, inbox)
+        let _request_id = start_inbox_stream(request, inbox)
 
         // Act
         let _messages = take(inbox, 5, 5000)
         let assert Ok(Nil) = stop(rec)
         let value =
           load_recordings(path)
-          |> result.map(
-            list.map(_, fn(entry) {
-              case entry.response {
-                StreamingResponse(status, _headers, recorded_chunks) -> #(
-                  status,
-                  list.map(recorded_chunks, fn(chunk) { chunk.data })
-                    |> concat,
-                )
-                BlockingResponse(status, _headers, _body) -> #(status, <<>>)
-              }
-            }),
-          )
+          |> result.map(list.map(_, get_streamed_response))
 
         // Assert
         value
@@ -413,7 +386,7 @@ pub fn tests() -> TestSuite {
           |> start()
         let inbox = new_subject()
         let request = get("/text") |> client.recorder(rec)
-        let assert Ok(request_id) = stream_to(request, inbox)
+        let request_id = start_inbox_stream(request, inbox)
 
         // Act
         let messages = take(inbox, 4, 5000)
@@ -442,11 +415,11 @@ pub fn tests() -> TestSuite {
   ])
 }
 
-// Runs `request` with stream_to() until its stream process stops, and
+// Runs `request` with start_inbox_stream() until its stream process stops, and
 // returns each StreamEnd and StreamError message, oldest first.
 fn stream_to_endings(request: ClientRequest) -> List(String) {
   let inbox = new_subject()
-  let assert Ok(request_id) = stream_to(request, inbox)
+  let request_id = start_inbox_stream(request, inbox)
   let stream_monitor = monitor(of(request_id))
   let assert Ok(_down) =
     new_selector()
@@ -463,5 +436,17 @@ fn describe_ending(message: StreamMessage) -> Result(String, Nil) {
       Ok("StreamError: " <> stream_failure_to_string(error))
     StreamStart(..) -> Error(Nil)
     client.Chunk(..) -> Error(Nil)
+  }
+}
+
+fn get_stream_data(
+  message: StreamMessage,
+  chunks_id: RequestId,
+) -> Result(BitArray, Nil) {
+  case message {
+    client.Chunk(request_id: request_id, data: data)
+      if request_id == chunks_id
+    -> Ok(data)
+    _ -> Error(Nil)
   }
 }

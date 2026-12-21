@@ -1,21 +1,28 @@
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder.{
-  Record, directory, is_record_mode, key, mode, new, request_transformer, start,
+  type RecorderError, Record, directory, is_record_mode, key, mode, new,
+  set_request_transformer, start,
 }
 import dream_http_client/recording.{type RecordedRequest, RecordedRequest}
 import gleam/list.{filter}
 import gleam/result.{map}
 
-pub fn start_scrubbed(mocks_directory: String) -> Result(Bool, String) {
+pub fn start_scrubbed(mocks_directory: String) -> Result(Bool, RecorderError) {
   // Build a key that ignores headers and body.
-  let key_fn = request_key(method: True, url: True, headers: False, body: False)
+  let key_fn = get_request_key(
+    _,
+    method: True,
+    url: True,
+    headers: False,
+    body: False,
+  )
 
   use rec <- map(
     new()
     |> mode(Record)
     |> directory(mocks_directory)
     |> key(key_fn)
-    |> request_transformer(drop_auth)
+    |> set_request_transformer(drop_auth)
     |> start(),
   )
   is_record_mode(rec)

@@ -5,7 +5,7 @@
 //// `tls_server.with_default_certificate_authority_file` puts the default
 //// configuration back.
 
-import dream_http_client/client.{certificate_authority_file, send}
+import dream_http_client/client.{send, set_certificate_authority_file}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
@@ -39,7 +39,7 @@ pub fn tests() -> TestSuite {
       )
       let request =
         tls_server.request(certificates.port)
-        |> certificate_authority_file(certificates.certificate_authority)
+        |> set_certificate_authority_file(certificates.certificate_authority)
 
       // Act
       let body = send(request) |> map(fn(r) { r.body })

@@ -8,8 +8,8 @@ import dream_http_client/client.{
   ConnectFailed, ConnectionError, Goaway, Header, Http11Required, Http2Only,
   HttpFailure, HttpResponse, InternalError, NoError, ProcessDown, ProtocolError,
   RemoteClosed, RequestError, StreamReset, TimedOut, TransportFailure,
-  Unexpected, UnknownErrorCode, connect_timeout, host, on_stream_end,
-  on_stream_error, protocols, scheme, start_stream, stream_yielder, timeout,
+  Unexpected, UnknownErrorCode, host, protocols, scheme, set_connect_timeout,
+  set_end_handler, set_error_handler, start_stream, stream_yielder, timeout,
 }
 import dream_http_client/recorder.{
   Record, directory, get_recordings, mode, start, stop,
@@ -343,7 +343,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         // A new port, so the request opens a new connection.
         use port <- with("silent")
-        let request = edge_server.request(port) |> connect_timeout(-1)
+        let request = edge_server.request(port) |> set_connect_timeout(-1)
 
         // Act
         let result = client.send(request)
@@ -381,7 +381,7 @@ pub fn tests() -> TestSuite {
         let request =
           edge_server.request(port)
           |> scheme(Https)
-          |> connect_timeout(300)
+          |> set_connect_timeout(300)
 
         // Act
         let result = client.send(request)
@@ -563,10 +563,10 @@ pub fn tests() -> TestSuite {
         let ended = new_subject()
         let request =
           get("/empty")
-          |> on_stream_end(fn(headers) { process.send(ended, headers) })
+          |> set_end_handler(fn(headers) { process.send(ended, headers) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let end = receive(ended, 5000)
 
         // Assert
@@ -582,10 +582,10 @@ pub fn tests() -> TestSuite {
         let request =
           edge_server.request(port)
           |> protocols(Http2Only)
-          |> on_stream_error(fn(failure) { process.send(errors, failure) })
+          |> set_error_handler(fn(failure) { process.send(errors, failure) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let failure = receive(errors, 5000)
 
         // Assert
@@ -613,10 +613,10 @@ pub fn tests() -> TestSuite {
         let request =
           edge_server.request(port)
           |> client.recorder(rec)
-          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
+          |> set_end_handler(fn(_headers) { process.send(ended, Nil) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let _ = receive(ended, 5000)
         let headers =
           get_recordings(rec)
@@ -641,10 +641,10 @@ pub fn tests() -> TestSuite {
         let request =
           edge_server.request(port)
           |> client.recorder(rec)
-          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
+          |> set_end_handler(fn(_headers) { process.send(ended, Nil) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let _ = receive(ended, 5000)
         let statuses =
           get_recordings(rec)

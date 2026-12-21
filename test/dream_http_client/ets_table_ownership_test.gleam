@@ -14,7 +14,7 @@
 //// again.
 
 import dream_http_client/client.{
-  await_stream, on_stream_end, on_stream_error, start_stream,
+  run_until_stream_ends, set_end_handler, set_error_handler, start_stream,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -101,9 +101,9 @@ pub fn tests() -> TestSuite {
         spawn_unlinked(fn() {
           let request =
             get("/stream/fast")
-            |> on_stream_end(fn(_headers) { send(ends, 1) })
-            |> on_stream_error(fn(_failure) { send(ends, -1) })
-          let assert Ok(_handle) = start_stream(request)
+            |> set_end_handler(fn(_headers) { send(ends, 1) })
+            |> set_error_handler(fn(_failure) { send(ends, -1) })
+          let _handle = start_stream(request)
         })
         let results = take(ends, 1, 5000)
 
@@ -121,17 +121,17 @@ pub fn tests() -> TestSuite {
         spawn_unlinked(fn() {
           let request =
             get("/stream/fast")
-            |> on_stream_end(fn(_headers) { send(ends, 1) })
-            |> on_stream_error(fn(_failure) { send(ends, -1) })
-          let assert Ok(_handle) = start_stream(request)
+            |> set_end_handler(fn(_headers) { send(ends, 1) })
+            |> set_error_handler(fn(_failure) { send(ends, -1) })
+          let _handle = start_stream(request)
         })
         sleep(50)
         spawn_unlinked(fn() {
           let request =
             get("/stream/slow")
-            |> on_stream_end(fn(_headers) { send(ends, 2) })
-            |> on_stream_error(fn(_failure) { send(ends, -2) })
-          let assert Ok(_handle) = start_stream(request)
+            |> set_end_handler(fn(_headers) { send(ends, 2) })
+            |> set_error_handler(fn(_failure) { send(ends, -2) })
+          let _handle = start_stream(request)
         })
         let results = take(ends, 2, 15_000) |> sort(compare)
 
@@ -149,9 +149,9 @@ pub fn tests() -> TestSuite {
         each([1, 2, 3], fn(id) {
           let request =
             get("/stream/fast")
-            |> on_stream_end(fn(_headers) { send(ends, id) })
-            |> on_stream_error(fn(_failure) { send(ends, -id) })
-          let assert Ok(_handle) = start_stream(request)
+            |> set_end_handler(fn(_headers) { send(ends, id) })
+            |> set_error_handler(fn(_failure) { send(ends, -id) })
+          let _handle = start_stream(request)
           Nil
         })
         let results = take(ends, 3, 5000) |> sort(compare)
@@ -165,15 +165,15 @@ pub fn tests() -> TestSuite {
       it("a new stream works after an earlier stream process exits", fn() {
         // Arrange
         let ends = new_subject()
-        let assert Ok(first) = start_stream(get("/stream/fast"))
-        await_stream(first)
+        let first = start_stream(get("/stream/fast"))
+        run_until_stream_ends(first)
         let request =
           get("/stream/fast")
-          |> on_stream_end(fn(_headers) { send(ends, True) })
-          |> on_stream_error(fn(_failure) { send(ends, False) })
+          |> set_end_handler(fn(_headers) { send(ends, True) })
+          |> set_error_handler(fn(_failure) { send(ends, False) })
 
         // Act
-        let assert Ok(_second) = start_stream(request)
+        let _second = start_stream(request)
         let end = receive(ends, 5000)
 
         // Assert
@@ -191,9 +191,9 @@ pub fn tests() -> TestSuite {
           spawn_unlinked(fn() {
             let request =
               get("/stream/fast")
-              |> on_stream_end(fn(_headers) { send(ends, id) })
-              |> on_stream_error(fn(_failure) { send(ends, -id) })
-            let assert Ok(_handle) = start_stream(request)
+              |> set_end_handler(fn(_headers) { send(ends, id) })
+              |> set_error_handler(fn(_failure) { send(ends, -id) })
+            let _handle = start_stream(request)
           })
         })
         let results = take(ends, 5, 15_000) |> sort(compare)

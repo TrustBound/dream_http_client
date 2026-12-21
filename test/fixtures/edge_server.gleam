@@ -3,8 +3,8 @@
 //// RST_STREAM, GOAWAY and connection errors. See `edge_server_ffi.erl` for the scenarios.
 
 import dream_http_client/client.{
-  type ClientRequest, certificate_authority_file, host, method, new, path,
-  scheme,
+  type ClientRequest, host, method, new, path, scheme,
+  set_certificate_authority_file,
 }
 import gleam/erlang/process.{type Pid}
 import gleam/http.{Get, Http, Https}
@@ -40,7 +40,7 @@ pub fn with_tls(scenario: String, body: fn(ClientRequest) -> a) -> a {
   let request =
     request(server.0)
     |> scheme(Https)
-    |> certificate_authority_file(certificate_authority)
+    |> set_certificate_authority_file(certificate_authority)
   let result = body(request)
   stop(server)
   result

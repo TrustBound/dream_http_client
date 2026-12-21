@@ -41,20 +41,20 @@ This guide builds on [Testing with recorded responses](https://github.com/TrustB
 
 | Your situation | Use | Why |
 |:---|:---|:---|
-| Requests to one URL differ only in their body, such as search or GraphQL | `key(matching.request_key(..., body: True))` | The body becomes part of the key, so each body gets its own recording. |
-| Requests differ in a header that changes every run, such as a token or a request ID | `request_transformer` that removes it | The header is gone before the key is computed and before the file is saved. |
-| Responses hold secrets, such as cookies or tokens | `response_transformer` that removes them | It changes the response before the recorder saves it. Your code still gets the live response. |
+| Requests to one URL differ only in their body, such as search or GraphQL | `key(matching.get_request_key(..., body: True))` | The body becomes part of the key, so each body gets its own recording. |
+| Requests differ in a header that changes every run, such as a token or a request ID | `set_request_transformer` that removes it | The header is gone before the key is computed and before the file is saved. |
+| Responses hold secrets, such as cookies or tokens | `set_response_transformer` that removes them | It changes the response before the recorder saves it. Your code still gets the live response. |
 | You need full control over what counts as the same request | Your own `MatchKey` function | A `MatchKey` is `fn(RecordedRequest) -> String`. |
 
 ## Step 1: See the key of a request
 
-The recorder files and finds each recording under a key: a string made from the parts of the request you choose. `matching.request_key` builds the function that makes it. For a POST to `http://localhost:9876/search` with the body `milk` and an `Authorization` header:
+The recorder files and finds each recording under a key: a string made from the parts of the request you choose. `matching.get_request_key` returns the key of a request. Use a capture to supply the policy to a recorder. For a POST to `http://localhost:9876/search` with the body `milk` and an `Authorization` header:
 
-### Two keys of one request <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_matching_keys.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Two keys of one request <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_matching_keys.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-request_key(method: True, url: True, headers: False, body: False)   -> "POSThttp://localhost:9876/search"
-request_key(method: True, url: True, headers: False, body: True)    -> "POSThttp://localhost:9876/searchmilk"
+get_request_key(request, method: True, url: True, headers: False, body: False)   -> "POSThttp://localhost:9876/search"
+get_request_key(request, method: True, url: True, headers: False, body: True)    -> "POSThttp://localhost:9876/searchmilk"
 ```
 
 The first one is the default, and it's what a recorder uses when you don't set a key. Two requests match when their keys are equal, so with the default key, the body and the headers make no difference. The URL part holds the scheme, the host, the port, the path and the query.
@@ -63,32 +63,29 @@ The first one is the default, and it's what a recorder uses when you don't set a
 
 A search API that takes its terms in a POST body needs the body in the key. Otherwise every search finds the same recording. Here's a recorder for it:
 
-### Match requests by their body as well <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_matching_body_key.gleam#L6-L23"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Match requests by their body as well <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_matching_body_key.gleam#L6-L20"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_http_client/matching
-import dream_http_client/recorder.{type Recorder, directory, key, mode, start}
+import dream_http_client/matching.{get_request_key}
+import dream_http_client/recorder.{
+  type Mode, type Recorder, type RecorderError, directory, key, mode, new, start,
+}
 
 pub fn start_search_recorder(
-  recorder_mode: recorder.Mode,
+  recorder_mode: Mode,
   recordings: String,
-) -> Result(Recorder, String) {
-  recorder.new()
+) -> Result(Recorder, RecorderError) {
+  new()
   |> directory(recordings)
   |> mode(recorder_mode)
-  |> key(matching.request_key(
-    method: True,
-    url: True,
-    headers: False,
-    body: True,
-  ))
+  |> key(get_request_key(_, method: True, url: True, headers: False, body: True))
   |> start()
 }
 ```
 
 Record a search for `milk` and one for `eggs` through it, stop it, and start it again in playback mode on the same directory. Each body gets its own answer back:
 
-### Two searches played back with a body key <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_matching_body_key.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Two searches played back with a body key <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_matching_body_key.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 search "milk" -> {"method":"POST","url":"/post","data":"milk"}
@@ -103,29 +100,29 @@ A request transformer is a function from `RecordedRequest` to `RecordedRequest`.
 
 Here's a recorder that does it, together with the response side from Step 4:
 
-### Remove the token and the cookies <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_matching_scrub.gleam#L7-L66"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Remove the token and the cookies <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_matching_scrub.gleam#L7-L66"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/recorder.{
-  type Recorder, directory, mode, request_transformer, response_transformer,
-  start,
+  type Mode, type Recorder, type RecorderError, directory, mode, new,
+  set_request_transformer, set_response_transformer, start,
 }
 import dream_http_client/recording.{
   type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
   StreamingResponse,
 }
-import gleam/list
-import gleam/string
+import gleam/list.{filter}
+import gleam/string.{lowercase}
 
 pub fn start_scrubbing_recorder(
-  recorder_mode: recorder.Mode,
+  recorder_mode: Mode,
   recordings: String,
-) -> Result(Recorder, String) {
-  recorder.new()
+) -> Result(Recorder, RecorderError) {
+  new()
   |> directory(recordings)
   |> mode(recorder_mode)
-  |> request_transformer(drop_authorization)
-  |> response_transformer(drop_cookies)
+  |> set_request_transformer(drop_authorization)
+  |> set_response_transformer(drop_cookies)
   |> start()
 }
 
@@ -134,8 +131,8 @@ pub fn start_scrubbing_recorder(
 pub fn drop_authorization(request: RecordedRequest) -> RecordedRequest {
   RecordedRequest(
     ..request,
-    headers: list.filter(request.headers, fn(header) {
-      string.lowercase(header.0) != "authorization"
+    headers: filter(request.headers, fn(header) {
+      lowercase(header.0) != "authorization"
     }),
   )
 }
@@ -164,13 +161,13 @@ pub fn drop_cookies(
 fn without_cookies(
   headers: List(#(String, String)),
 ) -> List(#(String, String)) {
-  list.filter(headers, fn(header) { string.lowercase(header.0) != "set-cookie" })
+  filter(headers, fn(header) { lowercase(header.0) != "set-cookie" })
 }
 ```
 
 Record a request with `Authorization: Bearer test-token-123` through it, then play back with `Bearer other-token`:
 
-### A request with its token removed <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_matching_request_scrub.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### A request with its token removed <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_matching_request_scrub.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 the saved file contains "test-token-123"         -> no
@@ -183,7 +180,7 @@ The comparison in `drop_authorization` uses `string.lowercase`, because the head
 
 A response transformer gets the request and the response, and returns the response to save. `drop_cookies` above removes every `set-cookie` header, from blocking and streaming responses alike. It runs only in record mode, and only on what's saved:
 
-### A response with its cookie removed <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_matching_response_scrub.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### A response with its cookie removed <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_matching_response_scrub.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 the response your code gets while recording   -> headers set-cookie: session=abc123, content-length: 2
@@ -197,10 +194,10 @@ Because it runs only when recording, a response transformer doesn't change a fil
 
 When the key of a request matches more than one recording, playback compares their responses. If they're all equal, it uses one of them. If they differ, the request fails:
 
-### Two different responses for one key <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_matching_ambiguous.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Two different responses for one key <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_matching_ambiguous.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-Error(RequestError(Unexpected("Ambiguous recording match for key: POSThttp://localhost:9876/post (2 recordings)")))
+Error(RequestError(RecordingFailed(AmbiguousRecordings("POSThttp://localhost:9876/post", 2))))
 ```
 
 That's what happens when you record the `milk` and `eggs` searches of Step 2 with a body key, and then play them back with the default key, which ignores the body. The fix is a key that tells the requests apart, or a transformer that removes the part that differs by accident. The error is deliberate: picking one of two different answers at random would make your tests flaky.
@@ -209,23 +206,23 @@ That's what happens when you record the `milk` and `eggs` searches of Step 2 wit
 
 The test worth having is the one that keeps secrets out of your repository: record through your recorder, load what it saved, and check it. `storage.load_recordings` reads every recording in a directory, so the test doesn't depend on file names. Here's one for the scrubbing recorder. It uses [dream_test](https://hexdocs.pm/dream_test), set up as in [Getting started](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/getting-started.md#test-your-code):
 
-### Test that recordings hold no token <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_matching_testing.gleam#L6-L59"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Test that recordings hold no token <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_matching_testing.gleam#L6-L58"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  add_header, host, path, port, recorder as with_recorder, scheme, send,
+  add_header, host, new, path, port, recorder as with_recorder, scheme, send,
 }
-import dream_http_client/recorder
+import dream_http_client/recorder.{Record}
 import dream_http_client/recording.{type Recording}
-import dream_http_client/storage
-import dream_mock_server/server
+import dream_http_client/storage.{load_recordings}
+import dream_mock_server/server.{start}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/http
+import gleam/http.{Http}
 import gleam/list
 import gleam/result
-import simplifile
+import simplifile.{delete}
 import snippets/guide_matching_scrub.{start_scrubbing_recorder}
 
 pub fn tests() -> TestSuite {
@@ -233,15 +230,14 @@ pub fn tests() -> TestSuite {
     it("saves the request without its Authorization header", fn() {
       // Arrange
       let recordings = "build/guide_matching_recordings"
-      let _deleted = simplifile.delete(recordings)
-      let assert Ok(mock) = server.start(19_997)
-      let assert Ok(scrubbing) =
-        start_scrubbing_recorder(recorder.Record, recordings)
+      let _deleted = delete(recordings)
+      let assert Ok(mock) = start(19_997)
+      let assert Ok(scrubbing) = start_scrubbing_recorder(Record, recordings)
 
       // Act
       let _response =
-        client.new()
-        |> scheme(http.Http)
+        new()
+        |> scheme(Http)
         |> host("localhost")
         |> port(19_997)
         |> path("/text")
@@ -251,7 +247,7 @@ pub fn tests() -> TestSuite {
       let assert Ok(Nil) = recorder.stop(scrubbing)
       server.stop(mock)
       let saved_headers =
-        storage.load_recordings(recordings)
+        load_recordings(recordings)
         |> result.map(list.map(_, request_headers))
 
       // Assert
@@ -286,4 +282,4 @@ For lookups in a test, `recorder.find_recording(recorder, request)` tells you wh
 
 - [Testing with recorded responses](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/recording-and-playback.md): record, play back, streams, and recordings written by hand.
 - [Sending data to an API](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/sending-data.md#step-4-send-a-token-with-every-request): where the token in your requests comes from.
-- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/matching.html): `matching.request_key`, and the `recorder` and `recording` modules.
+- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/matching.html): `matching.get_request_key`, and the `recorder` and `recording` modules.

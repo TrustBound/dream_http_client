@@ -3,26 +3,26 @@
 //// recorder edge cases.
 
 import dream_http_client/client.{
-  ConnectFailed, Http2Preferred, RequestError, ResponseError, TimedOut,
-  TransportFailure, Unexpected, await_stream, certificate_authority_file, host,
-  is_stream_active, on_stream_end, on_stream_error, protocols, scheme,
+  type HttpResponse, type SendError, ConnectFailed, Http2Preferred,
+  RecordingFailed, RequestError, ResponseError, TimedOut, TransportFailure, host,
+  is_stream_active, protocols, run_until_stream_ends, scheme,
+  set_certificate_authority_file, set_end_handler, set_error_handler,
   start_stream, stream_yielder, timeout,
 }
 import dream_http_client/recorder.{
-  Playback, Record, directory, mode, start, stop,
+  AmbiguousRecordings, Playback, Record, directory, mode, start, stop,
 }
-import dream_http_client/recording.{
-  BlockingResponse, Chunk, Recording, StreamingResponse,
-}
+import dream_http_client/recording.{Chunk, Recording, StreamingResponse}
 import dream_http_client/storage.{load_recordings, save_recording_immediately}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/mock_server.{closed_port, get}
-import fixtures/recorded.{ok_response, text_recording, text_request}
+import fixtures/recorded.{
+  get_streamed_response, ok_response, text_recording, text_request,
+}
 import fixtures/temp_directory
 import fixtures/tls_server.{with}
-import gleam/bit_array.{concat}
 import gleam/erlang/process.{new_subject, receive, sleep}
 import gleam/http.{Connect, Head, Http, Options, Other, Trace}
 import gleam/list
@@ -37,11 +37,7 @@ pub fn tests() -> TestSuite {
         let request = mock_server.request(Head, "/nowhere")
 
         // Act
-        let value = case client.send(request) {
-          Error(ResponseError(response: response)) ->
-            Ok(#(response.status, response.body))
-          Ok(_) | Error(_) -> Error(Nil)
-        }
+        let value = get_error_payload(client.send(request))
 
         // Assert
         value
@@ -54,11 +50,7 @@ pub fn tests() -> TestSuite {
         let request = mock_server.request(Options, "/nowhere")
 
         // Act
-        let value = case client.send(request) {
-          Error(ResponseError(response: response)) ->
-            Ok(#(response.status, response.body))
-          Ok(_) | Error(_) -> Error(Nil)
-        }
+        let value = get_error_payload(client.send(request))
 
         // Assert
         value
@@ -71,11 +63,7 @@ pub fn tests() -> TestSuite {
         let request = mock_server.request(Trace, "/nowhere")
 
         // Act
-        let value = case client.send(request) {
-          Error(ResponseError(response: response)) ->
-            Ok(#(response.status, response.body))
-          Ok(_) | Error(_) -> Error(Nil)
-        }
+        let value = get_error_payload(client.send(request))
 
         // Assert
         value
@@ -88,11 +76,7 @@ pub fn tests() -> TestSuite {
         let request = mock_server.request(Connect, "/nowhere")
 
         // Act
-        let value = case client.send(request) {
-          Error(ResponseError(response: response)) ->
-            Ok(#(response.status, response.body))
-          Ok(_) | Error(_) -> Error(Nil)
-        }
+        let value = get_error_payload(client.send(request))
 
         // Assert
         value
@@ -105,11 +89,7 @@ pub fn tests() -> TestSuite {
         let request = mock_server.request(Other("PURGE"), "/nowhere")
 
         // Act
-        let value = case client.send(request) {
-          Error(ResponseError(response: response)) ->
-            Ok(#(response.status, response.body))
-          Ok(_) | Error(_) -> Error(Nil)
-        }
+        let value = get_error_payload(client.send(request))
 
         // Assert
         value
@@ -125,7 +105,7 @@ pub fn tests() -> TestSuite {
         let request =
           tls_server.request(certificates.port)
           |> protocols(Http2Preferred)
-          |> certificate_authority_file(certificates.certificate_authority)
+          |> set_certificate_authority_file(certificates.certificate_authority)
 
         // Act
         let value = client.send(request) |> result.map(fn(r) { r.body })
@@ -178,10 +158,10 @@ pub fn tests() -> TestSuite {
         let request =
           get("/stream/slow")
           |> timeout(100)
-          |> on_stream_error(fn(failure) { process.send(errors, failure) })
+          |> set_error_handler(fn(failure) { process.send(errors, failure) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let value = receive(errors, 5000)
 
         // Assert
@@ -195,8 +175,8 @@ pub fn tests() -> TestSuite {
         let request = get("/stream/fast")
 
         // Act
-        let assert Ok(handle) = start_stream(request)
-        await_stream(handle)
+        let handle = start_stream(request)
+        run_until_stream_ends(handle)
         let value = is_stream_active(handle)
 
         // Assert
@@ -210,8 +190,8 @@ pub fn tests() -> TestSuite {
         let request = closed_port("/")
 
         // Act
-        let assert Ok(handle) = start_stream(request)
-        await_stream(handle)
+        let handle = start_stream(request)
+        run_until_stream_ends(handle)
         let value = is_stream_active(handle)
 
         // Assert
@@ -225,8 +205,8 @@ pub fn tests() -> TestSuite {
         let request = get("/stream/slow") |> timeout(100)
 
         // Act
-        let assert Ok(handle) = start_stream(request)
-        await_stream(handle)
+        let handle = start_stream(request)
+        run_until_stream_ends(handle)
         let value = is_stream_active(handle)
 
         // Assert
@@ -273,9 +253,12 @@ pub fn tests() -> TestSuite {
         |> should
         |> be_equal([
           Error(
-            TransportFailure(Unexpected(
-              "Ambiguous recording match for key: GEThttp://localhost:9876/text (2 recordings)",
-            )),
+            TransportFailure(
+              RecordingFailed(AmbiguousRecordings(
+                "GEThttp://localhost:9876/text",
+                2,
+              )),
+            ),
           ),
         ])
         |> or_fail_with("An ambiguous match should be one error")
@@ -304,10 +287,10 @@ pub fn tests() -> TestSuite {
         let request =
           get("/text")
           |> client.recorder(rec)
-          |> on_stream_error(fn(failure) { process.send(errors, failure) })
+          |> set_error_handler(fn(failure) { process.send(errors, failure) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let value = receive(errors, 5000)
         let assert Ok(Nil) = stop(rec)
 
@@ -316,9 +299,12 @@ pub fn tests() -> TestSuite {
         |> should
         |> be_equal(
           Ok(
-            TransportFailure(Unexpected(
-              "Ambiguous recording match for key: GEThttp://localhost:9876/text (2 recordings)",
-            )),
+            TransportFailure(
+              RecordingFailed(AmbiguousRecordings(
+                "GEThttp://localhost:9876/text",
+                2,
+              )),
+            ),
           ),
         )
         |> or_fail_with("An ambiguous match should reach on_stream_error")
@@ -335,11 +321,11 @@ pub fn tests() -> TestSuite {
           |> start()
 
         // Act
-        let assert Ok(handle) =
+        let handle =
           get("/text")
           |> client.recorder(rec)
           |> start_stream
-        await_stream(handle)
+        run_until_stream_ends(handle)
         let value = is_stream_active(handle)
         let assert Ok(Nil) = stop(rec)
 
@@ -367,11 +353,11 @@ pub fn tests() -> TestSuite {
           |> start()
 
         // Act
-        let assert Ok(handle) =
+        let handle =
           get("/text")
           |> client.recorder(rec)
           |> start_stream
-        await_stream(handle)
+        run_until_stream_ends(handle)
         let value = is_stream_active(handle)
         let assert Ok(Nil) = stop(rec)
 
@@ -424,18 +410,7 @@ pub fn tests() -> TestSuite {
           let assert Ok(Nil) = stop(rec)
           let value =
             load_recordings(path)
-            |> result.map(
-              list.map(_, fn(entry) {
-                case entry.response {
-                  StreamingResponse(status, _headers, chunks) -> #(
-                    status,
-                    list.map(chunks, fn(chunk) { chunk.data })
-                      |> concat,
-                  )
-                  BlockingResponse(status, _headers, _body) -> #(status, <<>>)
-                }
-              }),
-            )
+            |> result.map(list.map(_, get_streamed_response))
 
           // Assert
           value
@@ -458,28 +433,17 @@ pub fn tests() -> TestSuite {
           let request =
             get("/stream/drop")
             |> client.recorder(rec)
-            |> on_stream_end(fn(_headers) { process.send(ended, True) })
-            |> on_stream_error(fn(_failure) { process.send(ended, False) })
+            |> set_end_handler(fn(_headers) { process.send(ended, True) })
+            |> set_error_handler(fn(_failure) { process.send(ended, False) })
 
           // Act
-          let assert Ok(_handle) = start_stream(request)
+          let _handle = start_stream(request)
           let assert Ok(False) = receive(ended, 10_000)
           sleep(100)
           let assert Ok(Nil) = stop(rec)
           let value =
             load_recordings(path)
-            |> result.map(
-              list.map(_, fn(entry) {
-                case entry.response {
-                  StreamingResponse(status, _headers, chunks) -> #(
-                    status,
-                    list.map(chunks, fn(chunk) { chunk.data })
-                      |> concat,
-                  )
-                  BlockingResponse(status, _headers, _body) -> #(status, <<>>)
-                }
-              }),
-            )
+            |> result.map(list.map(_, get_streamed_response))
 
           // Assert
           value
@@ -490,4 +454,14 @@ pub fn tests() -> TestSuite {
       ),
     ]),
   ])
+}
+
+fn get_error_payload(
+  sent: Result(HttpResponse, SendError),
+) -> Result(#(Int, BitArray), Result(HttpResponse, SendError)) {
+  case sent {
+    Error(ResponseError(response: response)) ->
+      Ok(#(response.status, response.body))
+    other -> Error(other)
+  }
 }

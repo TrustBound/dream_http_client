@@ -5,7 +5,13 @@ All notable changes to `dream_http_client` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [6.1.0] - Unreleased
+## [7.0.0] - Unreleased
+
+### Changed
+
+- Stream startup returns its handle or request ID directly. Callers receive errors through the stream.
+- Recorder, storage, response body and recording decoder failures preserve typed causes.
+- Builders and stream operations use explicit names. Follow the [migration guide](releases/release-7.0.0.md#migration-guide) to update imports, match keys and error handling.
 
 ### Added
 
@@ -18,11 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
-- The errors guide shows the mapping of each `TransportError`, and why a `ResponseError` has no mapping.
+- The errors guide shows the mapping of each `TransportError`, and why a response error preserves the status and body.
 
 ### Testing
 
-- 794 tests, 0 failed, 100% line coverage (1323 of 1323 lines), in 172 seconds over one run, with the coverage report on (with the mock server and the edge server). Apple M1 Max, 10 cores, 64 GB, macOS 27.2.1, OTP 29, Gleam 1.19.2.
+- The suite covers the new transport error and stream handles alongside real socket and TLS exchanges.
 
 ## [6.0.1] - 2026-12-01
 
@@ -182,8 +188,8 @@ version.
   `NoRecording`, although the docs said that recordings are saved at once.
   Now `send` returns after the write, and a stream ends after the write.
   A failed write is the error of the call:
-  `Error(RequestError(Unexpected("Failed to save recording: ...")))` from
-  `send`, and a `TransportFailure` with the same `Unexpected` as the last
+  `Error(RequestError(RecordingFailed(SaveFailed(cause))))` from
+  `send`, and a `TransportFailure` with the same `RecordingFailed` as the last
   item of `stream_yielder` and in `on_stream_error` and `StreamError`.
   Before, a failed write printed a line to standard error and the call
   returned the response. `recorder.add_recording` returns

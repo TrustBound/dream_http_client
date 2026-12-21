@@ -1,6 +1,6 @@
 import dream_http_client/recorder.{
-  Playback, Record, add_recording, directory, find_recording, mode, new, start,
-  stop,
+  type RecorderError, Playback, Record, add_recording, directory, find_recording,
+  format_recorder_error, mode, new, start, stop,
 }
 import dream_http_client/recording.{
   type Recording, Chunk, RecordedRequest, Recording, RecordingFile,
@@ -17,7 +17,7 @@ import fixtures/temp_directory
 import gleam/json.{to_string}
 import gleam/list.{sort, try_each}
 import gleam/option.{None, Some}
-import gleam/result.{map, try}
+import gleam/result.{map, map_error, try}
 import gleam/string.{compare}
 import simplifile.{
   type FileError, create_directory_all, delete, read_directory,
@@ -199,6 +199,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         saved
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Failed to save recording: Failed to remove recording file "
@@ -221,6 +222,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         started
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Failed to load recordings in record mode: Failed to decode "
@@ -237,7 +239,7 @@ pub fn tests() -> TestSuite {
 fn record_run(
   path: String,
   recordings: List(Recording),
-) -> Result(Nil, String) {
+) -> Result(Nil, RecorderError) {
   use writer <- try(new() |> directory(path) |> mode(Record) |> start())
   let saved = try_each(recordings, add_recording(writer, _))
   let _stopped = stop(writer)

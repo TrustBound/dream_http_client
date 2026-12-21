@@ -69,11 +69,22 @@ fn stream_request(mock_port: Int, stream: String) -> ClientRequest {
 /// `attempts` times.
 fn await_finished(tracker: Subject(Message), attempts: Int) -> Progress {
   let current = progress(tracker)
-  case current.finished || attempts <= 1 {
-    True -> current
-    False -> {
-      sleep(100)
-      await_finished(tracker, attempts - 1)
-    }
+  check_progress(current, tracker, attempts)
+}
+
+fn check_progress(
+  current: Progress,
+  tracker: Subject(Message),
+  attempts: Int,
+) -> Progress {
+  case current.finished, attempts {
+    True, _ -> current
+    False, left if left <= 1 -> current
+    False, _ -> wait_for_progress(tracker, attempts)
   }
+}
+
+fn wait_for_progress(tracker: Subject(Message), attempts: Int) -> Progress {
+  sleep(100)
+  await_finished(tracker, attempts - 1)
 }

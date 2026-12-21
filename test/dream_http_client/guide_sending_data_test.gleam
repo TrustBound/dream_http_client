@@ -7,8 +7,8 @@
 
 import dream_http_client/client.{
   type ClientRequest, type HttpResponse, type SendError, Header, RequestError,
-  Unexpected, add_header, body_bits, body_text, get_headers, host, new, path,
-  query, scheme, send,
+  Unexpected, add_header, get_headers, host, new, parse_body_text, path, query,
+  scheme, send, set_body_bits,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -133,7 +133,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         let request =
           mock_server.request(Post, "/post")
-          |> body_bits(<<255, 0>>)
+          |> set_body_bits(<<255, 0>>)
 
         // Act
         let message = explain(send(request))
@@ -231,23 +231,23 @@ fn api() -> ClientRequest {
 fn status_line(result: Result(HttpResponse, SendError)) -> String {
   case status_and_body(result) {
     Ok(#(status, body)) -> to_string(status) <> " " <> body
-    Error(Nil) -> inspect(result)
+    Error(reason) -> reason
   }
 }
 
 fn status_and_body(
   result: Result(HttpResponse, SendError),
-) -> Result(#(Int, String), Nil) {
-  use response <- result.try(result.replace_error(result, Nil))
-  use text <- result.map(body_text(response))
+) -> Result(#(Int, String), String) {
+  use response <- result.try(result.map_error(result, inspect))
+  use text <- result.map(parse_body_text(response) |> result.map_error(inspect))
   #(response.status, text)
 }
 
 /// The lines of the request head that the echo_head server received,
 /// without the host line, whose port changes from run to run.
-fn received_head(request: ClientRequest) -> Result(List(String), Nil) {
-  use response <- result.try(send(request) |> result.replace_error(Nil))
-  use text <- result.map(body_text(response))
+fn received_head(request: ClientRequest) -> Result(List(String), String) {
+  use response <- result.try(send(request) |> result.map_error(inspect))
+  use text <- result.map(parse_body_text(response) |> result.map_error(inspect))
   split(text, "\r\n")
   |> filter(fn(line) { line != "" && !starts_with(line, "host: ") })
 }

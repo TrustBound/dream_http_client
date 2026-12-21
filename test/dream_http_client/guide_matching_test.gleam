@@ -7,9 +7,9 @@
 
 import dream_http_client/client.{
   type ClientRequest, type HttpResponse, type SendError, Header, add_header,
-  send,
+  parse_body_text, send,
 }
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder.{
   type Recorder, Playback, Record, directory, mode, new, start, stop,
 }
@@ -37,16 +37,26 @@ pub fn tests() -> TestSuite {
     group("step 1: the default key", [
       it("the default key and a key with the body", fn() {
         // Arrange
-        let default_key =
-          request_key(method: True, url: True, headers: False, body: False)
-        let body_key =
-          request_key(method: True, url: True, headers: False, body: True)
+        let default_key = get_request_key(
+          _,
+          method: True,
+          url: True,
+          headers: False,
+          body: False,
+        )
+        let body_key = get_request_key(
+          _,
+          method: True,
+          url: True,
+          headers: False,
+          body: True,
+        )
 
         // Act
         let lines = [
-          "request_key(method: True, url: True, headers: False, body: False)   -> "
+          "get_request_key(request, method: True, url: True, headers: False, body: False)   -> "
             <> inspect(default_key(search_request("milk"))),
-          "request_key(method: True, url: True, headers: False, body: True)    -> "
+          "get_request_key(request, method: True, url: True, headers: False, body: True)    -> "
             <> inspect(body_key(search_request("milk"))),
         ]
 
@@ -203,8 +213,13 @@ pub fn tests() -> TestSuite {
               body: <<"ok">>,
             ),
           )
-        let key =
-          request_key(method: True, url: True, headers: False, body: False)
+        let key = get_request_key(
+          _,
+          method: True,
+          url: True,
+          headers: False,
+          body: False,
+        )
         let assert Ok(Nil) =
           save_recording_immediately(
             recordings,
@@ -316,6 +331,9 @@ fn response_headers_and_body(sent: Result(HttpResponse, SendError)) -> String {
 /// The body of a response as text, or `""`.
 fn body_text(sent: Result(HttpResponse, SendError)) -> String {
   sent
-  |> result.map(fn(response) { client.body_text(response) |> result.unwrap("") })
+  |> result.map(fn(response) {
+    let assert Ok(text) = parse_body_text(response)
+    text
+  })
   |> result.unwrap("")
 }

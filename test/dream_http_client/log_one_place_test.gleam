@@ -1,5 +1,5 @@
 //// Every log line of the client goes through `dream_http_client_log`, so
-//// the `log_level` setting applies to it. A log call in another module of
+//// the `set_log_level` setting applies to it. A log call in another module of
 //// `src/` would not follow the setting, so this test finds none.
 
 import dream_test/matchers.{be_equal, or_fail_with, should}
@@ -74,6 +74,10 @@ fn log_lines_of(name: String) -> List(String) {
 
 fn is_log_call(line: String) -> Bool {
   let code = trim_start(line)
-  let is_comment = starts_with(code, "//") || starts_with(code, "%")
+  let is_comment = is_comment_line(code)
   !is_comment && any(log_calls, fn(call) { contains(code, call) })
+}
+
+fn is_comment_line(code: String) -> Bool {
+  starts_with(code, "//") || starts_with(code, "%")
 }

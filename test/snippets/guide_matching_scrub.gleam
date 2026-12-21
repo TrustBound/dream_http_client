@@ -5,8 +5,8 @@
 //// from each response before it saves them.
 
 import dream_http_client/recorder.{
-  type Mode, type Recorder, directory, mode, new, request_transformer,
-  response_transformer, start,
+  type Mode, type Recorder, type RecorderError, directory, mode, new,
+  set_request_transformer, set_response_transformer, start,
 }
 import dream_http_client/recording.{
   type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
@@ -18,12 +18,12 @@ import gleam/string.{lowercase}
 pub fn start_scrubbing_recorder(
   recorder_mode: Mode,
   recordings: String,
-) -> Result(Recorder, String) {
+) -> Result(Recorder, RecorderError) {
   new()
   |> directory(recordings)
   |> mode(recorder_mode)
-  |> request_transformer(drop_authorization)
-  |> response_transformer(drop_cookies)
+  |> set_request_transformer(drop_authorization)
+  |> set_response_transformer(drop_cookies)
   |> start()
 }
 

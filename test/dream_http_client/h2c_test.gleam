@@ -1,9 +1,9 @@
 //// HTTP/2 over cleartext (h2c) against the local mock server.
 
 import dream_http_client/client.{
-  Header, Http1Only, Http2Only, RequestError, ResponseError, body,
-  cancel_stream_handle, on_stream_chunk, on_stream_end, on_stream_error,
-  on_stream_start, protocols, start_stream, stream_yielder,
+  Header, Http1Only, Http2Only, RequestError, ResponseError, body, protocols,
+  set_chunk_handler, set_end_handler, set_error_handler, set_start_handler,
+  start_stream, stop_stream_handle, stream_yielder,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -250,10 +250,10 @@ pub fn tests() -> TestSuite {
         let request =
           get("/stream/fast")
           |> protocols(Http2Only)
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = start_stream(request)
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
+        let _handle = start_stream(request)
 
         // Act
         let end = receive(ended, 10_000)
@@ -276,10 +276,10 @@ pub fn tests() -> TestSuite {
         let request =
           get("/stream/fast")
           |> protocols(Http2Only)
-          |> on_stream_start(fn(headers) { process.send(started, headers) })
+          |> set_start_handler(fn(headers) { process.send(started, headers) })
 
         // Act
-        let assert Ok(handle) = start_stream(request)
+        let handle = start_stream(request)
         let value =
           receive(started, 10_000)
           |> try(fn(headers) {
@@ -288,7 +288,7 @@ pub fn tests() -> TestSuite {
             })
           })
           |> map(fn(header) { header.value })
-        cancel_stream_handle(handle)
+        stop_stream_handle(handle)
 
         // Assert
         value

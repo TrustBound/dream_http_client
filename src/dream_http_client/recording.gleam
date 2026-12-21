@@ -3,7 +3,8 @@
 //// Defines the structure for storing HTTP request/response recordings
 //// in a custom JSON format that supports both blocking and streaming responses.
 
-import dream_http_client/internal.{log_warning}
+import dream_errors.{Invalid}
+import dream_http_client/internal.{print_warning}
 import gleam/bit_array.{base64_decode, base64_encode, from_string, to_string}
 import gleam/dynamic/decode.{
   type Decoder, at, field, optional, optional_field, success, then,
@@ -18,7 +19,6 @@ import gleam/json.{
 }
 import gleam/list.{append, take}
 import gleam/option.{type Option, None, Some}
-import gleam/result.{map_error}
 import gleam/string.{concat, join, lowercase, uppercase}
 
 /// A recorded HTTP request
@@ -61,6 +61,7 @@ import gleam/string.{concat, join, lowercase, uppercase}
 /// }
 /// ```
 pub type RecordedRequest {
+  /// The method, address, headers and body used to identify a recording.
   RecordedRequest(
     method: Method,
     scheme: Scheme,
@@ -114,11 +115,13 @@ pub type RecordedRequest {
 /// }
 /// ```
 pub type RecordedResponse {
+  /// A complete response returned in one operation.
   BlockingResponse(
     status: Int,
     headers: List(#(String, String)),
     body: BitArray,
   )
+  /// A response whose chunks play back with their recorded timing.
   StreamingResponse(
     status: Int,
     headers: List(#(String, String)),
@@ -159,6 +162,7 @@ pub type RecordedResponse {
 /// }
 /// ```
 pub type Chunk {
+  /// The bytes to deliver and the delay since the previous event in milliseconds.
   Chunk(data: BitArray, delay_ms: Int)
 }
 
@@ -189,6 +193,7 @@ pub type Chunk {
 /// }
 /// ```
 pub type Recording {
+  /// One request paired with its recorded response.
   Recording(request: RecordedRequest, response: RecordedResponse)
 }
 
@@ -220,8 +225,9 @@ pub type Recording {
 /// ## Notes
 ///
 /// - Version field allows future format changes while maintaining backward compatibility
-/// - This type is primarily used internally by `encode_recording_file` and `decode_recording_file`
+/// - This type is primarily used internally by `encode_recording_file` and `parse_recording_file`
 pub type RecordingFile {
+  /// The collection of exchanges stored together in one file.
   RecordingFile(version: String, entries: List(Recording))
 }
 
@@ -275,6 +281,109 @@ pub fn encode_recording_file(file: RecordingFile) -> Json {
   ])
 }
 
+// ============================================================================
+// JSON Decoders
+// ============================================================================
+
+/// Decode a JSON string into a `RecordingFile`
+///
+/// Parses a JSON string and decodes it into a `RecordingFile` value. This is
+/// the inverse of `encode_recording_file()` and is used by the storage module
+/// when loading recordings from disk.
+///
+/// ## Parameters
+///
+/// - `json_string`: The JSON string to decode (typically read from a file)
+///
+/// ## Returns
+///
+/// - `Ok(RecordingFile)`: Successfully decoded recording file
+/// - `Error(json.DecodeError)` with the original decoding failure
+///
+/// ## Examples
+///
+/// ### Decode a recording file <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recording_decode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_http_client/recording.{format_json_error, parse_recording_file}
+/// import gleam/int.{to_string}
+/// import gleam/list.{length}
+/// import gleam/result.{map_error, try}
+/// import gleam/string.{inspect}
+/// import simplifile.{read}
+///
+/// pub fn count_entries(path: String) -> Result(String, String) {
+///   // Read JSON from one recording file
+///   use json_content <- try(read(path) |> map_error(inspect))
+///
+///   // Decode it to a RecordingFile (each file holds one entry)
+///   case parse_recording_file(json_content) {
+///     Ok(file) ->
+///       Ok("Loaded " <> to_string(length(file.entries)) <> " recording(s)")
+///     Error(reason) -> Error("Failed to decode: " <> format_json_error(reason))
+///   }
+/// }
+/// ```
+///
+/// ## Notes
+///
+/// - Most callers should use `storage.load_recordings()` instead of calling this directly
+/// - This function is used internally by the storage module
+/// - Error messages include field paths to help identify decoding issues
+/// - Handles both blocking and streaming response formats
+pub fn parse_recording_file(
+  json_string: String,
+) -> Result(RecordingFile, json.DecodeError) {
+  parse(json_string, decode_recording_file_decoder())
+}
+
+/// Format the first invalid field for display while the parser returns every error.
+///
+/// ## Example
+///
+/// ### Keep the json.DecodeError cause <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_json_error_to_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{Invalid}
+/// import dream_http_client/recording.{format_json_error, json_error_to_error}
+/// import gleam/json.{UnexpectedEndOfInput}
+///
+/// pub fn check_json_error_to_error() -> Bool {
+///   let cause = UnexpectedEndOfInput
+///   json_error_to_error(cause) == Invalid(format_json_error(cause), cause)
+/// }
+/// ```
+pub fn format_json_error(error: json.DecodeError) -> String {
+  case error {
+    UnexpectedEndOfInput -> "Unexpected end of JSON input"
+    UnexpectedByte(message) -> "Unexpected byte: " <> message
+    UnexpectedSequence(message) -> "Unexpected sequence: " <> message
+    UnableToDecode(errors) -> format_decode_errors(errors)
+  }
+}
+
+/// Classify invalid recording input without flattening the decoder’s field errors.
+///
+/// ## Example
+///
+/// ### Keep the json.DecodeError cause <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_json_error_to_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{Invalid}
+/// import dream_http_client/recording.{format_json_error, json_error_to_error}
+/// import gleam/json.{UnexpectedEndOfInput}
+///
+/// pub fn check_json_error_to_error() -> Bool {
+///   let cause = UnexpectedEndOfInput
+///   json_error_to_error(cause) == Invalid(format_json_error(cause), cause)
+/// }
+/// ```
+pub fn json_error_to_error(
+  cause: json.DecodeError,
+) -> dream_errors.Error(json.DecodeError) {
+  Invalid(format_json_error(cause), cause)
+}
+
 fn identity_json(value: Json) -> Json {
   value
 }
@@ -286,26 +395,23 @@ fn encode_recording(recording: Recording) -> Json {
   ])
 }
 
-fn encode_recorded_request(req: RecordedRequest) -> Json {
-  let port_json = case req.port {
-    Some(p) -> json.int(p)
-    None -> null()
-  }
-  let query_json = case req.query {
+fn encode_recorded_request(recorded_request: RecordedRequest) -> Json {
+  let port_json = encode_port(recorded_request)
+  let query_json = case recorded_request.query {
     Some(q) -> json.string(q)
     None -> null()
   }
   object(append(
     [
-      #("method", encode_method(req.method)),
-      #("scheme", encode_scheme(req.scheme)),
-      #("host", json.string(req.host)),
+      #("method", encode_method(recorded_request.method)),
+      #("scheme", encode_scheme(recorded_request.scheme)),
+      #("host", json.string(recorded_request.host)),
       #("port", port_json),
-      #("path", json.string(req.path)),
+      #("path", json.string(recorded_request.path)),
       #("query", query_json),
-      #("headers", encode_headers(req.headers)),
+      #("headers", encode_headers(recorded_request.headers)),
     ],
-    encode_body_fields(req.body),
+    serialize_body_fields(recorded_request.body),
   ))
 }
 
@@ -318,7 +424,7 @@ fn encode_recorded_response(resp: RecordedResponse) -> Json {
           #("status", json.int(status)),
           #("headers", encode_headers(headers)),
         ],
-        encode_body_fields(body),
+        serialize_body_fields(body),
       ))
     StreamingResponse(status, headers, chunks) -> {
       let chunks_json = list.map(chunks, encode_chunk)
@@ -339,7 +445,7 @@ fn encode_recorded_response(resp: RecordedResponse) -> Json {
 /// so fixtures stay easy to read. Any other body is base64-encoded and
 /// tagged with `"body_encoding": "base64"`, so the decoder restores the
 /// exact bytes.
-fn encode_body_fields(body: BitArray) -> List(#(String, Json)) {
+fn serialize_body_fields(body: BitArray) -> List(#(String, Json)) {
   case to_string(body) {
     Ok(text) -> [#("body", json.string(text))]
     Error(Nil) -> [
@@ -360,7 +466,7 @@ fn encode_chunk(chunk: Chunk) -> Json {
         #("data", json.string(string_value)),
         #("delay_ms", json.int(chunk.delay_ms)),
       ])
-    Error(_) ->
+    Error(Nil) ->
       object([
         #("data", json.string(base64_encode(chunk.data, True))),
         #("data_encoding", json.string("base64")),
@@ -379,18 +485,7 @@ fn encode_header_pair(header: #(String, String)) -> Json {
 }
 
 fn encode_method(method: Method) -> Json {
-  let method_str = case method {
-    Get -> "GET"
-    Post -> "POST"
-    Put -> "PUT"
-    Delete -> "DELETE"
-    Patch -> "PATCH"
-    Head -> "HEAD"
-    Options -> "OPTIONS"
-    Trace -> "TRACE"
-    Connect -> "CONNECT"
-    Other(s) -> uppercase(s)
-  }
+  let method_str = format_method(method)
   json.string(method_str)
 }
 
@@ -402,76 +497,10 @@ fn encode_scheme(scheme: Scheme) -> Json {
   json.string(scheme_str)
 }
 
-// ============================================================================
-// JSON Decoders
-// ============================================================================
-
-/// Decode a JSON string into a `RecordingFile`
-///
-/// Parses a JSON string and decodes it into a `RecordingFile` value. This is
-/// the inverse of `encode_recording_file()` and is used by the storage module
-/// when loading recordings from disk.
-///
-/// ## Parameters
-///
-/// - `json_string`: The JSON string to decode (typically read from a file)
-///
-/// ## Returns
-///
-/// - `Ok(RecordingFile)`: Successfully decoded recording file
-/// - `Error(String)`: Human-readable error message describing why decoding failed
-///
-/// ## Examples
-///
-/// ### Decode a recording file <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recording_decode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_http_client/recording.{decode_recording_file}
-/// import gleam/int.{to_string}
-/// import gleam/list.{length}
-/// import gleam/result.{map_error, try}
-/// import gleam/string.{inspect}
-/// import simplifile.{read}
-///
-/// pub fn count_entries(path: String) -> Result(String, String) {
-///   // Read JSON from one recording file
-///   use json_content <- try(read(path) |> map_error(inspect))
-///
-///   // Decode it to a RecordingFile (each file holds one entry)
-///   case decode_recording_file(json_content) {
-///     Ok(file) ->
-///       Ok("Loaded " <> to_string(length(file.entries)) <> " recording(s)")
-///     Error(reason) -> Error("Failed to decode: " <> reason)
-///   }
-/// }
-/// ```
-///
-/// ## Notes
-///
-/// - Most callers should use `storage.load_recordings()` instead of calling this directly
-/// - This function is used internally by the storage module
-/// - Error messages include field paths to help identify decoding issues
-/// - Handles both blocking and streaming response formats
-pub fn decode_recording_file(
-  json_string: String,
-) -> Result(RecordingFile, String) {
-  parse(json_string, decode_recording_file_decoder())
-  |> map_error(format_json_error)
-}
-
 fn decode_recording_file_decoder() -> Decoder(RecordingFile) {
   use version <- field("version", decode.string)
   use entries <- field("entries", decode.list(decode_recording_decoder()))
   success(RecordingFile(version: version, entries: entries))
-}
-
-fn format_json_error(error: json.DecodeError) -> String {
-  case error {
-    UnexpectedEndOfInput -> "Unexpected end of JSON input"
-    UnexpectedByte(msg) -> "Unexpected byte: " <> msg
-    UnexpectedSequence(msg) -> "Unexpected sequence: " <> msg
-    UnableToDecode(errors) -> format_decode_errors(errors)
-  }
 }
 
 // decode.run gives at least one error. The message names the first one.
@@ -504,20 +533,12 @@ fn decode_recorded_request_decoder() -> Decoder(RecordedRequest) {
   use headers <- field("headers", decode.list(decode_header_pair_decoder()))
   use stored_body <- field("body", decode.string)
   use body_encoding <- optional_field("body_encoding", "utf8", decode.string)
-  let body = decode_stored_body(stored_body, body_encoding)
+  let body = parse_stored_body(stored_body, body_encoding)
 
   // Parse method and scheme
   // Method: Use Other() for unknown methods (preserves original value)
-  // Scheme: Fail on unknown schemes (only http/https are valid)
-  let method = case parse_method_string(method_str) {
-    Ok(parsed_method) -> parsed_method
-    Error(parse_error) -> {
-      // Preserve the original method string but log the parse error so it is
-      // not silently discarded.
-      log_warning("Failed to parse HTTP method in recording: " <> parse_error)
-      Other(method_str)
-    }
-  }
+  // Older recordings with an unknown scheme fall back to HTTP with a warning.
+  let method = get_recorded_method(method_str)
 
   case parse_scheme_string(scheme_str) {
     Ok(scheme) ->
@@ -534,7 +555,7 @@ fn decode_recorded_request_decoder() -> Decoder(RecordedRequest) {
     Error(parse_error) -> {
       // Invalid scheme in recording - fall back to http and log the error so
       // it is visible when inspecting corrupted recording files.
-      log_warning(
+      print_warning(
         "Unknown scheme in recording; defaulting to http: " <> parse_error,
       )
       success(RecordedRequest(
@@ -556,11 +577,7 @@ fn decode_recorded_response_decoder() -> Decoder(RecordedResponse) {
   use status <- field("status", decode.int)
   use headers <- field("headers", decode.list(decode_header_pair_decoder()))
 
-  case mode {
-    "blocking" -> decode_blocking_response_decoder(status, headers)
-    "streaming" -> decode_streaming_response_decoder(status, headers)
-    _ -> decode_blocking_response_decoder(status, headers)
-  }
+  decode_response_body(mode, status, headers)
 }
 
 fn decode_blocking_response_decoder(
@@ -572,7 +589,7 @@ fn decode_blocking_response_decoder(
   success(BlockingResponse(
     status: status,
     headers: headers,
-    body: decode_stored_body(stored_body, body_encoding),
+    body: parse_stored_body(stored_body, body_encoding),
   ))
 }
 
@@ -581,18 +598,9 @@ fn decode_blocking_response_decoder(
 /// (including fixtures written before the tag existed) is UTF-8 text. A
 /// base64 body that cannot be decoded is an error in the fixture: the
 /// stored text is used, and the error is logged.
-fn decode_stored_body(stored: String, encoding: String) -> BitArray {
+fn parse_stored_body(stored: String, encoding: String) -> BitArray {
   case encoding {
-    "base64" ->
-      case base64_decode(stored) {
-        Ok(bits) -> bits
-        Error(_) -> {
-          log_warning(
-            "Recording body tagged base64 failed to decode; using raw value",
-          )
-          from_string(stored)
-        }
-      }
+    "base64" -> parse_base64(stored, "body")
     _ -> from_string(stored)
   }
 }
@@ -610,17 +618,8 @@ fn decode_chunk_decoder() -> Decoder(Chunk) {
   use data_encoding <- optional_field("data_encoding", "utf8", decode.string)
   use delay_ms <- field("delay_ms", decode.int)
   let data = case data_encoding {
-    "base64" ->
-      case base64_decode(data_str) {
-        Ok(bits) -> bits
-        Error(_) -> {
-          log_warning(
-            "Recording chunk tagged base64 failed to decode; using raw value",
-          )
-          <<data_str:utf8>>
-        }
-      }
-    _ -> <<data_str:utf8>>
+    "base64" -> parse_base64(data_str, "chunk")
+    _ -> from_string(data_str)
   }
   success(Chunk(data: data, delay_ms: delay_ms))
 }
@@ -632,11 +631,7 @@ fn decode_header_pair_decoder() -> Decoder(#(String, String)) {
 
 fn build_header_value_decoder(name: String) -> Decoder(#(String, String)) {
   at([1], decode.string)
-  |> decode.map(build_header_pair(name))
-}
-
-fn build_header_pair(name: String) -> fn(String) -> #(String, String) {
-  fn(value) { #(name, value) }
+  |> decode.map(create_header_pair(_, name))
 }
 
 fn parse_method_string(method_str: String) -> Result(Method, String) {
@@ -659,5 +654,69 @@ fn parse_scheme_string(scheme_str: String) -> Result(Scheme, String) {
     "http" -> Ok(Http)
     "https" -> Ok(Https)
     _ -> Error("Unknown scheme: " <> scheme_str)
+  }
+}
+
+fn parse_base64(text: String, field: String) -> BitArray {
+  case base64_decode(text) {
+    Ok(bytes) -> bytes
+    Error(Nil) -> {
+      print_warning(
+        "Recording "
+        <> field
+        <> " tagged base64 failed to decode; using raw value",
+      )
+      from_string(text)
+    }
+  }
+}
+
+fn create_header_pair(value: String, name: String) -> #(String, String) {
+  #(name, value)
+}
+
+fn encode_port(recorded_request: RecordedRequest) -> Json {
+  case recorded_request.port {
+    Some(p) -> json.int(p)
+    None -> null()
+  }
+}
+
+fn format_method(method: Method) -> String {
+  case method {
+    Get -> "GET"
+    Post -> "POST"
+    Put -> "PUT"
+    Delete -> "DELETE"
+    Patch -> "PATCH"
+    Head -> "HEAD"
+    Options -> "OPTIONS"
+    Trace -> "TRACE"
+    Connect -> "CONNECT"
+    Other(s) -> uppercase(s)
+  }
+}
+
+fn get_recorded_method(method_str: String) -> Method {
+  case parse_method_string(method_str) {
+    Ok(parsed_method) -> parsed_method
+    Error(parse_error) -> {
+      // Preserve the original method string but log the parse error so it is
+      // not silently discarded.
+      print_warning("Failed to parse HTTP method in recording: " <> parse_error)
+      Other(method_str)
+    }
+  }
+}
+
+fn decode_response_body(
+  mode: String,
+  status: Int,
+  headers: List(#(String, String)),
+) -> Decoder(RecordedResponse) {
+  case mode {
+    "blocking" -> decode_blocking_response_decoder(status, headers)
+    "streaming" -> decode_streaming_response_decoder(status, headers)
+    _ -> decode_blocking_response_decoder(status, headers)
   }
 }

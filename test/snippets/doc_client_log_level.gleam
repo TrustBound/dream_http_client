@@ -1,9 +1,9 @@
 import dream_http_client/client.{
-  LogInfo, configure_transport, log_level, transport_config,
+  LogInfo, apply_transport_config, set_log_level, transport_config,
 }
 
 pub fn info_lines() -> Nil {
   transport_config()
-  |> log_level(LogInfo)
-  |> configure_transport()
+  |> set_log_level(LogInfo)
+  |> apply_transport_config()
 }

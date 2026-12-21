@@ -5,7 +5,8 @@
 //// redirect following for 301, 302, 303, 307, and 308 status codes.
 
 import dream_http_client/client.{
-  auto_redirect, on_stream_chunk, on_stream_end, start_stream, stream_yielder,
+  set_auto_redirect, set_chunk_handler, set_end_handler, start_stream,
+  stream_yielder,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -94,7 +95,7 @@ pub fn tests() -> TestSuite {
       }),
       it("returns the 3xx response when auto_redirect is False", fn() {
         // Arrange
-        let request = get("/redirect/301") |> auto_redirect(False)
+        let request = get("/redirect/301") |> set_auto_redirect(False)
 
         // Act
         let response =
@@ -185,9 +186,9 @@ pub fn tests() -> TestSuite {
         let ended = new_subject()
         let request =
           get("/redirect/301")
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
-        let assert Ok(_handle) = start_stream(request)
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, Nil) })
+        let _handle = start_stream(request)
 
         // Act
         let end = receive(ended, 10_000)

@@ -1,9 +1,9 @@
 //// Tests for start_stream() callback-based API
 
 import dream_http_client/client.{
-  type ClientRequest, ConnectFailed, TransportFailure, await_stream,
-  cancel_stream_handle, is_stream_active, on_stream_chunk, on_stream_end,
-  on_stream_error, on_stream_start, start_stream, stream_failure_to_string,
+  type ClientRequest, ConnectFailed, TransportFailure, is_stream_active,
+  run_until_stream_ends, set_chunk_handler, set_end_handler, set_error_handler,
+  set_start_handler, start_stream, stop_stream_handle, stream_failure_to_string,
   timeout,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
@@ -17,11 +17,11 @@ pub fn tests() -> TestSuite {
   describe("client.start_stream", [
     it("reports a running stream as active", fn() {
       // Arrange
-      let assert Ok(handle) = start_stream(get("/stream/slow"))
+      let handle = start_stream(get("/stream/slow"))
 
       // Act
       let active = is_stream_active(handle)
-      cancel_stream_handle(handle)
+      stop_stream_handle(handle)
 
       // Assert
       active
@@ -35,9 +35,9 @@ pub fn tests() -> TestSuite {
       let ended = new_subject()
       let request =
         get("/stream/fast")
-        |> on_stream_chunk(fn(data) { send(chunks, data) })
-        |> on_stream_end(fn(_headers) { send(ended, Nil) })
-      let assert Ok(_handle) = start_stream(request)
+        |> set_chunk_handler(fn(data) { send(chunks, data) })
+        |> set_end_handler(fn(_headers) { send(ended, Nil) })
+      let _handle = start_stream(request)
 
       // Act
       let end = receive(ended, 10_000)
@@ -59,10 +59,10 @@ pub fn tests() -> TestSuite {
       let started = new_subject()
       let request =
         get("/stream/fast")
-        |> on_stream_start(fn(_headers) { send(started, True) })
+        |> set_start_handler(fn(_headers) { send(started, True) })
 
       // Act
-      let assert Ok(_handle) = start_stream(request)
+      let _handle = start_stream(request)
       let start = receive(started, 5000)
 
       // Assert
@@ -76,10 +76,10 @@ pub fn tests() -> TestSuite {
       let ended = new_subject()
       let request =
         get("/stream/fast")
-        |> on_stream_end(fn(_headers) { send(ended, True) })
+        |> set_end_handler(fn(_headers) { send(ended, True) })
 
       // Act
-      let assert Ok(_handle) = start_stream(request)
+      let _handle = start_stream(request)
       let end = receive(ended, 5000)
 
       // Assert
@@ -93,10 +93,10 @@ pub fn tests() -> TestSuite {
       let errors = new_subject()
       let request =
         closed_port("/")
-        |> on_stream_error(fn(failure) { send(errors, failure) })
+        |> set_error_handler(fn(failure) { send(errors, failure) })
 
       // Act
-      let assert Ok(_handle) = start_stream(request)
+      let _handle = start_stream(request)
       let failure = receive(errors, 20_000)
 
       // Assert
@@ -107,10 +107,10 @@ pub fn tests() -> TestSuite {
     }),
     it("await_stream returns after the stream ends", fn() {
       // Arrange
-      let assert Ok(handle) = start_stream(get("/stream/fast"))
+      let handle = start_stream(get("/stream/fast"))
 
       // Act
-      await_stream(handle)
+      run_until_stream_ends(handle)
 
       // Assert
       is_stream_active(handle)
@@ -120,10 +120,10 @@ pub fn tests() -> TestSuite {
     }),
     it("cancel_stream_handle stops the stream", fn() {
       // Arrange
-      let assert Ok(handle) = start_stream(get("/stream/slow"))
+      let handle = start_stream(get("/stream/slow"))
 
       // Act
-      cancel_stream_handle(handle)
+      stop_stream_handle(handle)
       sleep(100)
 
       // Assert
@@ -198,13 +198,13 @@ pub fn tests() -> TestSuite {
 // returns each call of on_stream_end and on_stream_error, oldest first.
 fn stream_endings(request: ClientRequest) -> List(String) {
   let endings = new_subject()
-  let assert Ok(handle) =
+  let handle =
     request
-    |> on_stream_end(fn(_headers) { send(endings, "end") })
-    |> on_stream_error(fn(failure) {
+    |> set_end_handler(fn(_headers) { send(endings, "end") })
+    |> set_error_handler(fn(failure) {
       send(endings, "error: " <> stream_failure_to_string(failure))
     })
     |> start_stream()
-  await_stream(handle)
+  run_until_stream_ends(handle)
   drain(endings)
 }

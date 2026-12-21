@@ -1,4 +1,4 @@
-//// Find the process that runs a stream of `client.stream_to`, for the tests
+//// Find the process that runs a stream of `client.start_inbox_stream`, for the tests
 //// that check that the stream process stops, and kill the owner process of
 //// a `client.stream_yielder` stream.
 

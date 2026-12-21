@@ -3,8 +3,9 @@
 //// server really sent.
 
 import dream_http_client/client.{
-  HttpFailure, TransportFailure, body_bits, cancel_stream_handle, method,
-  on_stream_chunk, on_stream_end, on_stream_error, start_stream, stream_yielder,
+  HttpFailure, TransportFailure, method, set_body_bits, set_chunk_handler,
+  set_end_handler, set_error_handler, start_stream, stop_stream_handle,
+  stream_yielder,
 }
 import dream_http_client/recorder.{
   Record, directory, get_recordings, mode, new, start, stop,
@@ -77,7 +78,7 @@ pub fn tests() -> TestSuite {
         let body =
           request(port)
           |> method(Put)
-          |> body_bits(<<255, 0, 254, 1>>)
+          |> set_body_bits(<<255, 0, 254, 1>>)
           |> client.send()
           |> map(fn(response) { response.body })
 
@@ -119,15 +120,15 @@ pub fn tests() -> TestSuite {
       it("stops the server while the chunk handler is busy", fn() {
         // Arrange
         use port <- with("flood")
-        let assert Ok(handle) =
+        let handle =
           request(port)
-          |> on_stream_chunk(fn(_data) { sleep(2000) })
+          |> set_chunk_handler(fn(_data) { sleep(2000) })
           |> start_stream()
 
         // Act
         sleep(500)
         let sent = flood_sent(port)
-        cancel_stream_handle(handle)
+        stop_stream_handle(handle)
 
         // Assert
         sent
@@ -140,12 +141,12 @@ pub fn tests() -> TestSuite {
         use port <- with("flood")
         let sizes = new_subject()
         let ended = new_subject()
-        let assert Ok(_handle) =
+        let _handle =
           request(port)
-          |> on_stream_chunk(fn(data) {
+          |> set_chunk_handler(fn(data) {
             process.send(sizes, bit_array.byte_size(data))
           })
-          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
+          |> set_end_handler(fn(_headers) { process.send(ended, Nil) })
           |> start_stream()
 
         // Act
@@ -187,10 +188,10 @@ pub fn tests() -> TestSuite {
         let path = temp_directory.path("flow_start_status_" <> to_string(port))
         let assert Ok(rec) = new() |> directory(path) |> mode(Record) |> start()
         let ended = new_subject()
-        let assert Ok(_handle) =
+        let _handle =
           request(port)
           |> client.recorder(rec)
-          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
+          |> set_end_handler(fn(_headers) { process.send(ended, Nil) })
           |> start_stream()
 
         // Act
@@ -232,10 +233,10 @@ pub fn tests() -> TestSuite {
         let path = temp_directory.path("flow_start_failed_" <> to_string(port))
         let assert Ok(rec) = new() |> directory(path) |> mode(Record) |> start()
         let failed = new_subject()
-        let assert Ok(_handle) =
+        let _handle =
           request(port)
           |> client.recorder(rec)
-          |> on_stream_error(fn(_failure) { process.send(failed, Nil) })
+          |> set_error_handler(fn(_failure) { process.send(failed, Nil) })
           |> start_stream()
 
         // Act

@@ -13,7 +13,7 @@ import dream_http_client/client.{
   get_pool, get_port, get_protocols, get_query, get_recorder, get_scheme,
   get_timeout, get_tls_handshake_timeout, transport_config,
 }
-import dream_http_client/recorder.{Record, mode, start}
+import dream_http_client/recorder.{MissingDirectory, Record, mode, start}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
@@ -32,7 +32,7 @@ pub fn tests() -> TestSuite {
       // Assert
       started
       |> should
-      |> be_equal(Error("Recorder directory is required for record/playback"))
+      |> be_equal(Error(MissingDirectory))
       |> or_fail_with("A recorder in record mode needs a directory")
     }),
     it("a new request has the defaults of the request table", fn() {

@@ -1,5 +1,6 @@
 import dream_http_client/recorder.{
-  Record, add_recording, directory, mode, new, response_transformer, start, stop,
+  Record, add_recording, directory, mode, new, set_response_transformer, start,
+  stop,
 }
 import dream_http_client/recording.{BlockingResponse, Recording}
 import dream_http_client/storage.{load_recordings}
@@ -28,7 +29,7 @@ pub fn tests() -> TestSuite {
         new()
         |> directory(path)
         |> mode(Record)
-        |> response_transformer(scrub_cookies_and_body)
+        |> set_response_transformer(scrub_cookies_and_body)
         |> start()
 
       // Act

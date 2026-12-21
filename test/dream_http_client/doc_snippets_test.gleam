@@ -9,7 +9,9 @@ import dream_http_client/client.{
   get_headers, get_host, get_method, get_path, get_pool, get_port, get_protocols,
   get_query, get_scheme, get_timeout, new, transport_config,
 }
-import dream_http_client/recorder.{Playback, Record, is_playback_mode, stop}
+import dream_http_client/recorder.{
+  Playback, Record, format_recorder_error, is_playback_mode, stop,
+}
 import dream_http_client/recording.{BlockingResponse, Chunk, StreamingResponse}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -22,7 +24,7 @@ import fixtures/temp_directory.{path}
 import gleam/erlang/process.{new_subject, receive}
 import gleam/http.{Get, Http, Post}
 import gleam/option.{None, Some}
-import gleam/result.{map}
+import gleam/result.{map, map_error}
 import snippets/doc_client_add_header
 import snippets/doc_client_auto_redirect.{redirect_status}
 import snippets/doc_client_body.{create_user_request}
@@ -46,7 +48,7 @@ import snippets/doc_client_get_path.{request_path}
 import snippets/doc_client_get_port.{request_port}
 import snippets/doc_client_get_protocols.{request_protocols}
 import snippets/doc_client_get_query.{request_query}
-import snippets/doc_client_get_recorder.{has_recorder}
+import snippets/doc_client_get_recorder.{get_recorder_status}
 import snippets/doc_client_get_scheme.{request_scheme}
 import snippets/doc_client_get_timeout.{request_timeout}
 import snippets/doc_client_headers
@@ -358,7 +360,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok(Nil))
+        |> be_equal(Nil)
         |> or_fail_with("start_then_cancel should cancel the stream")
       }),
     ]),
@@ -382,7 +384,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok(Nil))
+        |> be_equal(Nil)
         |> or_fail_with("start_then_cancel cancels the stream")
       }),
     ]),
@@ -601,7 +603,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_get_recorder", [
       it("has_recorder finds the recorder", fn() {
         // Act
-        let value = has_recorder(path("doc_get_recorder"))
+        let value = get_recorder_status(path("doc_get_recorder"))
 
         // Assert
         value
@@ -681,7 +683,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok(True))
+        |> be_equal(True)
         |> or_fail_with("running_after_start sees the stream run")
       }),
     ]),
@@ -717,7 +719,7 @@ pub fn tests() -> TestSuite {
       it("forward_chunks sends the first chunk", fn() {
         // Arrange
         let chunks = new_subject()
-        let assert Ok(_handle) = forward_chunks(chunks)
+        let _handle = forward_chunks(chunks)
 
         // Act
         let value = receive(chunks, 5000)
@@ -733,7 +735,7 @@ pub fn tests() -> TestSuite {
       it("report_end sends a message at the end", fn() {
         // Arrange
         let ends = new_subject()
-        let assert Ok(_handle) = report_end(ends)
+        let _handle = report_end(ends)
 
         // Act
         let value = receive(ends, 10_000)
@@ -749,7 +751,7 @@ pub fn tests() -> TestSuite {
       it("report_failure sends the HTTP status", fn() {
         // Arrange
         let failures = new_subject()
-        let assert Ok(_handle) = report_failure(failures)
+        let _handle = report_failure(failures)
 
         // Act
         let value = receive(failures, 5000)
@@ -765,7 +767,7 @@ pub fn tests() -> TestSuite {
       it("report_header_count sends the header count", fn() {
         // Arrange
         let counts = new_subject()
-        let assert Ok(_handle) = report_header_count(counts)
+        let _handle = report_header_count(counts)
 
         // Act
         let value = receive(counts, 5000)
@@ -883,7 +885,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok(False))
+        |> be_equal(False)
         |> or_fail_with("run_to_end leaves no active stream")
       }),
     ]),
@@ -1021,6 +1023,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         value
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Unknown recorder mode: replay. Expected one of: record, playback, passthrough",

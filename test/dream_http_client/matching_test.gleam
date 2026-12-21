@@ -1,4 +1,4 @@
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recording.{RecordedRequest}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -24,8 +24,13 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let key =
-        request_key(method: True, url: True, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: True,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -49,8 +54,13 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -74,8 +84,13 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let key =
-        request_key(method: False, url: True, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: False,
+        url: True,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -99,8 +114,13 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let key =
-        request_key(method: False, url: False, headers: True, body: False)
+      let key = get_request_key(
+        _,
+        method: False,
+        url: False,
+        headers: True,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -124,8 +144,13 @@ pub fn tests() -> TestSuite {
           headers: [],
           body: <<255, 0>>,
         )
-      let key =
-        request_key(method: False, url: False, headers: False, body: True)
+      let key = get_request_key(
+        _,
+        method: False,
+        url: False,
+        headers: False,
+        body: True,
+      )
 
       // Act
       let value = key(request)
@@ -149,8 +174,13 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let key =
-        request_key(method: False, url: False, headers: False, body: True)
+      let key = get_request_key(
+        _,
+        method: False,
+        url: False,
+        headers: False,
+        body: True,
+      )
 
       // Act
       let value = key(request)
@@ -174,8 +204,13 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let key =
-        request_key(method: False, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: False,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -199,7 +234,13 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let key = request_key(method: True, url: True, headers: True, body: True)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: True,
+        headers: True,
+        body: True,
+      )
 
       // Act
       let value = key(request)
@@ -228,8 +269,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, scheme: Http)
-      let key =
-        request_key(method: False, url: True, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: False,
+        url: True,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -254,8 +300,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, port: Some(8443))
-      let key =
-        request_key(method: False, url: True, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: False,
+        url: True,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -280,8 +331,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, query: Some("page=2"))
-      let key =
-        request_key(method: False, url: True, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: False,
+        url: True,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -310,8 +366,13 @@ pub fn tests() -> TestSuite {
           #("b", "2"),
           #("a", "1"),
         ])
-      let key =
-        request_key(method: False, url: False, headers: True, body: False)
+      let key = get_request_key(
+        _,
+        method: False,
+        url: False,
+        headers: True,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -336,8 +397,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, method: Post)
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -362,8 +428,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, method: Put)
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -388,8 +459,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, method: Delete)
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -414,8 +490,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, method: Patch)
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -440,8 +521,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, method: Head)
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -466,8 +552,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, method: Options)
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -492,8 +583,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, method: Trace)
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -518,8 +614,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, method: Connect)
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)
@@ -544,8 +645,13 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request = RecordedRequest(..request_base, method: Other("purge"))
-      let key =
-        request_key(method: True, url: False, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: False,
+        headers: False,
+        body: False,
+      )
 
       // Act
       let value = key(request)

@@ -3,7 +3,7 @@
 //// is not valid in a URL.
 
 import dream_http_client/client.{
-  Header, RequestError, Unexpected, host, on_stream_start, start_stream,
+  Header, RequestError, Unexpected, host, set_start_handler, start_stream,
 }
 import dream_http_client/recorder.{Playback, directory, mode, new, start, stop}
 import dream_http_client/recording.{BlockingResponse, Recording}
@@ -45,10 +45,10 @@ pub fn tests() -> TestSuite {
         let request =
           get("/text")
           |> client.recorder(rec)
-          |> on_stream_start(fn(headers) { process.send(started, headers) })
+          |> set_start_handler(fn(headers) { process.send(started, headers) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let headers = receive(started, 10_000)
         let assert Ok(Nil) = stop(rec)
 

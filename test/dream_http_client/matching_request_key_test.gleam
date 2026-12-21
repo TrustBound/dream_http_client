@@ -1,4 +1,4 @@
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recording.{RecordedRequest}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -10,7 +10,13 @@ pub fn tests() -> TestSuite {
   describe("matching.request_key", [
     it("gives the same key when only the header order differs", fn() {
       // Arrange
-      let key = request_key(method: True, url: True, headers: True, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: True,
+        headers: True,
+        body: False,
+      )
       let first =
         RecordedRequest(..text_request(), headers: [
           #("b", "2"),
@@ -35,8 +41,13 @@ pub fn tests() -> TestSuite {
       "gives a lowercase Other method the same key as the standard method",
       fn() {
         // Arrange
-        let key =
-          request_key(method: True, url: True, headers: False, body: False)
+        let key = get_request_key(
+          _,
+          method: True,
+          url: True,
+          headers: False,
+          body: False,
+        )
         let standard = text_request()
         let other = RecordedRequest(..text_request(), method: Other("get"))
 

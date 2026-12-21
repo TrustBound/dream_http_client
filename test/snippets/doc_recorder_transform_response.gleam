@@ -1,5 +1,6 @@
 import dream_http_client/recorder.{
-  Record, directory, mode, new, response_transformer, start, transform_response,
+  type RecorderError, Record, apply_response_transformer, directory, mode, new,
+  set_response_transformer, start,
 }
 import dream_http_client/recording.{
   type RecordedRequest, type RecordedResponse, BlockingResponse,
@@ -11,15 +12,15 @@ pub fn scrubbed(
   mocks_directory: String,
   request: RecordedRequest,
   response: RecordedResponse,
-) -> Result(RecordedResponse, String) {
+) -> Result(RecordedResponse, RecorderError) {
   use rec <- map(
     new()
     |> directory(mocks_directory)
     |> mode(Record)
-    |> response_transformer(drop_body)
+    |> set_response_transformer(drop_body)
     |> start(),
   )
-  transform_response(rec, request, response)
+  apply_response_transformer(rec, request, response)
 }
 
 fn drop_body(

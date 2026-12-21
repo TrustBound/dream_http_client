@@ -10,10 +10,11 @@ import dream_http_client/client.{
   type ClientRequest, type TransportError, NoRecording, RequestError, Unexpected,
   add_header, host, port, scheme, send, transport_error_to_string,
 }
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder.{
   type Recorder, Body, Difference, Header, NearestRecording, Origin, Playback,
-  Query, directory, key, mode, playback_miss, request_transformer, start, stop,
+  Query, directory, find_playback_miss, key, mode, set_request_transformer,
+  start, stop,
 }
 import dream_http_client/recording.{
   type RecordedRequest, BlockingResponse, RecordedRequest, Recording,
@@ -501,7 +502,7 @@ pub fn tests() -> TestSuite {
         let assert Ok(Nil) = stop(playback)
 
         // Act
-        let value = playback_miss(playback, oslo(None))
+        let value = find_playback_miss(playback, oslo(None))
 
         // Assert
         value
@@ -574,7 +575,13 @@ fn playback_with_full_key(dir: String) -> Recorder {
     recorder.new()
     |> directory(dir)
     |> mode(Playback)
-    |> key(request_key(method: True, url: True, headers: True, body: True))
+    |> key(get_request_key(
+      _,
+      method: True,
+      url: True,
+      headers: True,
+      body: True,
+    ))
     |> start()
   rec
 }
@@ -586,8 +593,14 @@ fn scrubbing_playback(dir: String) -> Recorder {
     recorder.new()
     |> directory(dir)
     |> mode(Playback)
-    |> key(request_key(method: True, url: True, headers: True, body: False))
-    |> request_transformer(scrub)
+    |> key(get_request_key(
+      _,
+      method: True,
+      url: True,
+      headers: True,
+      body: False,
+    ))
+    |> set_request_transformer(scrub)
     |> start()
   rec
 }

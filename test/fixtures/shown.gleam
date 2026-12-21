@@ -4,7 +4,9 @@
 //// with its changing date header, so these helpers write them in a form
 //// that is the same in every run.
 
-import dream_http_client/client.{type HttpResponse, type SendError, body_text}
+import dream_http_client/client.{
+  type HttpResponse, type SendError, parse_body_text,
+}
 import gleam/bit_array
 import gleam/int
 import gleam/list.{map}
@@ -34,7 +36,7 @@ pub fn sent(result: Result(HttpResponse, SendError)) -> String {
       "Ok(response)  (status "
       <> int.to_string(response.status)
       <> ", body "
-      <> inspect(body_text(response) |> result.unwrap(""))
+      <> inspect(parse_body_text(response) |> result.unwrap(""))
       <> ")"
     Error(_) -> inspect(result)
   }

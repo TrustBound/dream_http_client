@@ -2,8 +2,8 @@
 //// encodings, and the Accept-Encoding header, for all three execution modes.
 
 import dream_http_client/client.{
-  Header, await_stream, headers, is_stream_active, on_stream_chunk,
-  on_stream_end, on_stream_error, start_stream, stream_yielder,
+  Header, headers, is_stream_active, run_until_stream_ends, set_chunk_handler,
+  set_end_handler, set_error_handler, start_stream, stream_yielder,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -119,10 +119,10 @@ pub fn tests() -> TestSuite {
         let ended = new_subject()
         let request =
           get("/stream/gzip")
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = start_stream(request)
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
+        let _handle = start_stream(request)
 
         // Act
         let end = receive(ended, 10_000)
@@ -142,10 +142,10 @@ pub fn tests() -> TestSuite {
         let ended = new_subject()
         let request =
           get("/stream/deflate")
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = start_stream(request)
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
+        let _handle = start_stream(request)
 
         // Act
         let end = receive(ended, 10_000)
@@ -165,10 +165,10 @@ pub fn tests() -> TestSuite {
         let ended = new_subject()
         let request =
           get("/stream/unknown-encoding")
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = start_stream(request)
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
+        let _handle = start_stream(request)
 
         // Act
         let end = receive(ended, 10_000)
@@ -188,10 +188,10 @@ pub fn tests() -> TestSuite {
         let ended = new_subject()
         let request =
           get("/echo-accept-encoding")
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = start_stream(request)
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
+        let _handle = start_stream(request)
 
         // Act
         let end = receive(ended, 10_000)
@@ -210,10 +210,10 @@ pub fn tests() -> TestSuite {
         let request =
           get("/echo-accept-encoding")
           |> headers([Header("Accept-Encoding", "zstd")])
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = start_stream(request)
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
+        let _handle = start_stream(request)
 
         // Act
         let end = receive(ended, 10_000)
@@ -230,12 +230,12 @@ pub fn tests() -> TestSuite {
         let ended = new_subject()
         let request =
           get("/stream/gzip")
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-        let assert Ok(handle) = start_stream(request)
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+        let handle = start_stream(request)
         let assert Ok(True) = receive(ended, 10_000)
 
         // Act
-        await_stream(handle)
+        run_until_stream_ends(handle)
         let value = is_stream_active(handle)
 
         // Assert
@@ -249,12 +249,12 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/status/500")
-          |> on_stream_error(fn(failure) { process.send(errors, failure) })
-        let assert Ok(handle) = start_stream(request)
+          |> set_error_handler(fn(failure) { process.send(errors, failure) })
+        let handle = start_stream(request)
         let assert Ok(_failure) = receive(errors, 5000)
 
         // Act
-        await_stream(handle)
+        run_until_stream_ends(handle)
         let value = is_stream_active(handle)
 
         // Assert

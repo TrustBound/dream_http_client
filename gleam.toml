@@ -1,5 +1,5 @@
 name = "dream_http_client"
-version = "6.1.0"
+version = "7.0.0"
 description = "Type-safe HTTP client for Gleam with streaming support"
 licences = ["MIT"]
 repository = { type = "github", user = "TrustBound", repo = "dream_http_client" }
@@ -23,7 +23,7 @@ pages = [
 ]
 
 [dependencies]
-dream_errors = { git = "https://github.com/TrustBound/dream_errors.git", ref = "266ccad6bd91d1bf12e14d8d2bf86d569c70db75" }
+dream_errors = ">= 2.0.0 and < 3.0.0"
 gleam_stdlib = ">= 1.0.0 and < 2.0.0"
 gleam_erlang = ">= 1.1.0 and < 2.0.0"
 gleam_http = ">= 4.3.0 and < 5.0.0"
@@ -42,6 +42,8 @@ dream_http_server = ">= 2.1.0 and < 3.0.0"
 dream_mock_server = ">= 2.0.0 and < 3.0.0"
 dream_test = ">= 3.0.0 and < 4.0.0"
 dream_snippets = ">= 1.0.0 and < 2.0.0"
+dream_quality = "1.0.0"
+dream_standards = "1.0.0"
 
 [tools.dream_snippets]
 checked_from_version = "6.0.0"

@@ -1,7 +1,8 @@
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recording.{BlockingResponse, RecordedRequest, Recording}
 import dream_http_client/storage.{
-  load_recordings, save_recording_immediately, save_recordings,
+  format_storage_error, load_recordings, save_recording_immediately,
+  save_recordings,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -13,7 +14,7 @@ import gleam/http.{
 }
 import gleam/list.{sort}
 import gleam/option.{None, Some}
-import gleam/result
+import gleam/result.{map_error}
 import gleam/string.{compare, slice}
 import simplifile.{
   create_directory_all, read_directory, set_permissions_octal, write,
@@ -70,6 +71,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         loaded
+        |> map_error(format_storage_error)
         |> should
         |> be_equal(Error(
           "Failed to read directory " <> directory <> ": Enotdir",
@@ -86,6 +88,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         loaded
+        |> map_error(format_storage_error)
         |> should
         |> be_equal(Error(
           "Failed to read " <> directory <> "/folder.json: Eisdir",
@@ -103,6 +106,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         loaded
+        |> map_error(format_storage_error)
         |> should
         |> be_equal(Error(
           "Failed to decode "
@@ -126,6 +130,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         loaded
+        |> map_error(format_storage_error)
         |> should
         |> be_equal(Error(
           "Recording file contains no entries: " <> directory <> "/empty.json",
@@ -153,11 +158,13 @@ pub fn tests() -> TestSuite {
         // Arrange
         let directory = path("storage_save_one")
         let assert Ok(Nil) =
-          save_recordings(
-            directory,
-            [text_recording()],
-            request_key(method: True, url: True, headers: False, body: False),
-          )
+          save_recordings(directory, [text_recording()], get_request_key(
+            _,
+            method: True,
+            url: True,
+            headers: False,
+            body: False,
+          ))
 
         // Act
         let loaded = load_recordings(directory)
@@ -176,7 +183,13 @@ pub fn tests() -> TestSuite {
           save_recordings(
             directory,
             [text_recording(), second],
-            request_key(method: True, url: True, headers: False, body: False),
+            get_request_key(
+              _,
+              method: True,
+              url: True,
+              headers: False,
+              body: False,
+            ),
           )
 
         // Act
@@ -198,11 +211,13 @@ pub fn tests() -> TestSuite {
 
         // Act
         let assert Ok(Nil) =
-          save_recordings(
-            directory,
-            [text_recording()],
-            request_key(method: True, url: True, headers: False, body: False),
-          )
+          save_recordings(directory, [text_recording()], get_request_key(
+            _,
+            method: True,
+            url: True,
+            headers: False,
+            body: False,
+          ))
         let files = read_directory(directory)
 
         // Assert
@@ -219,11 +234,13 @@ pub fn tests() -> TestSuite {
 
         // Act
         let assert Ok(Nil) =
-          save_recordings(
-            directory,
-            [first, second],
-            request_key(method: True, url: True, headers: False, body: False),
-          )
+          save_recordings(directory, [first, second], get_request_key(
+            _,
+            method: True,
+            url: True,
+            headers: False,
+            body: False,
+          ))
         let files =
           read_directory(directory)
           |> result.map(sort(_, compare))
@@ -248,7 +265,13 @@ pub fn tests() -> TestSuite {
           save_recordings(
             directory,
             [text_recording(), text_recording()],
-            request_key(method: True, url: True, headers: False, body: False),
+            get_request_key(
+              _,
+              method: True,
+              url: True,
+              headers: False,
+              body: False,
+            ),
           )
         let files = read_directory(directory)
 
@@ -266,11 +289,13 @@ pub fn tests() -> TestSuite {
 
         // Act
         let assert Ok(Nil) =
-          save_recordings(
-            directory,
-            [unsafe],
-            request_key(method: True, url: True, headers: False, body: False),
-          )
+          save_recordings(directory, [unsafe], get_request_key(
+            _,
+            method: True,
+            url: True,
+            headers: False,
+            body: False,
+          ))
         let files = read_directory(directory)
 
         // Assert
@@ -293,11 +318,13 @@ pub fn tests() -> TestSuite {
 
         // Act
         let assert Ok(Nil) =
-          save_recordings(
-            directory,
-            [long],
-            request_key(method: True, url: True, headers: False, body: False),
-          )
+          save_recordings(directory, [long], get_request_key(
+            _,
+            method: True,
+            url: True,
+            headers: False,
+            body: False,
+          ))
         let files = read_directory(directory)
 
         // Assert
@@ -313,8 +340,13 @@ pub fn tests() -> TestSuite {
       it("uses the key function for the key hash", fn() {
         // Arrange
         let directory = path("storage_key_hash")
-        let method_only =
-          request_key(method: True, url: False, headers: False, body: False)
+        let method_only = get_request_key(
+          _,
+          method: True,
+          url: False,
+          headers: False,
+          body: False,
+        )
 
         // Act
         let assert Ok(Nil) =
@@ -357,14 +389,17 @@ pub fn tests() -> TestSuite {
 
         // Act
         let saved =
-          save_recordings(
-            directory,
-            [text_recording()],
-            request_key(method: True, url: True, headers: False, body: False),
-          )
+          save_recordings(directory, [text_recording()], get_request_key(
+            _,
+            method: True,
+            url: True,
+            headers: False,
+            body: False,
+          ))
 
         // Assert
         saved
+        |> map_error(format_storage_error)
         |> should
         |> be_equal(Error(
           "Failed to create directory " <> directory <> ": Enotdir",
@@ -548,11 +583,13 @@ pub fn tests() -> TestSuite {
         let directory = path("storage_immediate")
         let second = recording_at("/stream", None, "Stream response")
         let assert Ok(Nil) =
-          save_recordings(
-            directory,
-            [text_recording()],
-            request_key(method: True, url: True, headers: False, body: False),
-          )
+          save_recordings(directory, [text_recording()], get_request_key(
+            _,
+            method: True,
+            url: True,
+            headers: False,
+            body: False,
+          ))
 
         // Act
         let assert Ok(Nil) =
@@ -585,6 +622,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         saved
+        |> map_error(format_storage_error)
         |> should
         |> be_equal(Error(
           "Failed to create directory " <> directory <> ": Enotdir",
@@ -607,6 +645,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         saved
+        |> map_error(format_storage_error)
         |> should
         |> be_equal(Error(
           "Failed to write recording file "
@@ -632,6 +671,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         saved
+        |> map_error(format_storage_error)
         |> should
         |> be_equal(Error(
           "Failed to write recording file " <> target <> ": \"eisdir\"",

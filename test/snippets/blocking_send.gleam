@@ -3,8 +3,8 @@
 //// Sends a request and turns each kind of error into a message.
 
 import dream_http_client/client.{
-  RequestError, ResponseError, body_text, host, new, path, port, scheme, send,
-  transport_error_to_string,
+  type HttpResponse, type SendError, RequestError, ResponseError, host, new,
+  parse_body_text, path, port, scheme, send, transport_error_to_string,
 }
 import gleam/http.{Http}
 import gleam/int.{to_string}
@@ -19,9 +19,15 @@ pub fn fetch_text() -> Result(String, String) {
     |> path("/text")
     |> send()
 
+  parse_response(result)
+}
+
+fn parse_response(
+  result: Result(HttpResponse, SendError),
+) -> Result(String, String) {
   case result {
     Ok(response) ->
-      body_text(response)
+      parse_body_text(response)
       |> result.replace_error("The body is not text")
     Error(ResponseError(response: response)) ->
       Error("HTTP error " <> to_string(response.status))

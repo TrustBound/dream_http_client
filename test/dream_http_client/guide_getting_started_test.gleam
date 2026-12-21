@@ -5,8 +5,8 @@
 //// `test/outputs/`, and the tests compare it with the real output.
 
 import dream_http_client/client.{
-  ConnectFailed, RequestError, Unexpected, auto_redirect, host, new, path,
-  scheme, send,
+  ConnectFailed, RequestError, Unexpected, host, new, path, scheme, send,
+  set_auto_redirect,
 }
 import dream_mock_server/config.{Exact, MockRoute}
 import dream_mock_server/server.{start_with_config, stop}
@@ -157,7 +157,7 @@ pub fn tests() -> TestSuite {
     }),
     it("pitfall: a 3xx with redirects turned off is Ok", fn() {
       // Arrange
-      let request = get("/redirect/302") |> auto_redirect(False)
+      let request = get("/redirect/302") |> set_auto_redirect(False)
 
       // Act
       let result = send(request) |> result.map(fn(response) { response.status })

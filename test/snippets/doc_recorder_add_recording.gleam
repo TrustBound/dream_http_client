@@ -1,5 +1,6 @@
 import dream_http_client/recorder.{
-  Record, add_recording, directory, get_recordings, mode, new, start,
+  type RecorderError, Record, add_recording, directory, get_recordings, mode,
+  new, start,
 }
 import dream_http_client/recording.{BlockingResponse, RecordedRequest, Recording}
 import gleam/http.{Get, Https}
@@ -7,7 +8,7 @@ import gleam/list.{length}
 import gleam/option.{None}
 import gleam/result.{map, try}
 
-pub fn add_by_hand(mocks_directory: String) -> Result(Int, String) {
+pub fn add_by_hand(mocks_directory: String) -> Result(Int, RecorderError) {
   use rec <- try(
     new()
     |> directory(mocks_directory)

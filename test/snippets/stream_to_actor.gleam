@@ -4,7 +4,7 @@
 
 import dream_http_client/client.{
   type StreamMessage, Chunk, StreamEnd, StreamError, StreamStart, host, new,
-  path, port, scheme, stream_failure_to_string, stream_to,
+  path, port, scheme, start_inbox_stream, stream_failure_to_string,
 }
 import gleam/bit_array.{append}
 import gleam/erlang/process.{
@@ -16,7 +16,7 @@ import gleam/otp/actor.{
   InitTimeout, continue, initialised, new_with_initialiser, on_message,
   selecting, start, stop,
 }
-import gleam/result.{map, map_error, try}
+import gleam/result.{map_error, try}
 
 pub type State {
   State(body: BitArray, done: Subject(Result(BitArray, String)))
@@ -47,10 +47,11 @@ fn start_download(
     |> port(9876)
     |> path("/stream/fast")
   // The actor owns the stream: the stream stops when the actor stops
-  use _request_id <- map(stream_to(request, inbox))
+  let _request_id = start_inbox_stream(request, inbox)
   let selector = new_selector() |> select(inbox)
   initialised(State(body: <<>>, done: done))
   |> selecting(selector)
+  |> Ok
 }
 
 fn handle_stream_message(
@@ -61,14 +62,9 @@ fn handle_stream_message(
     StreamStart(..) -> continue(state)
     Chunk(data: data, ..) ->
       continue(State(..state, body: append(state.body, data)))
-    StreamEnd(..) -> {
-      send(state.done, Ok(state.body))
-      stop()
-    }
-    StreamError(error: error, ..) -> {
-      send(state.done, Error(stream_failure_to_string(error)))
-      stop()
-    }
+    StreamEnd(..) -> finish_download(state, Ok(state.body))
+    StreamError(error: error, ..) ->
+      finish_download(state, Error(stream_failure_to_string(error)))
   }
 }
 
@@ -78,4 +74,12 @@ fn describe_start_error(error: StartError) -> String {
     InitFailed(reason) -> reason
     InitExited(_reason) -> "The download actor stopped while it started"
   }
+}
+
+fn finish_download(
+  state: State,
+  result: Result(BitArray, String),
+) -> Next(State, StreamMessage) {
+  send(state.done, result)
+  stop()
 }

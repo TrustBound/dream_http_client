@@ -1,9 +1,11 @@
 import dream_http_client/recorder.{
-  Record, directory, is_record_mode, mode, new, start,
+  type RecorderError, Record, directory, is_record_mode, mode, new, start,
 }
 import gleam/result.{map}
 
-pub fn recording_mode_active(mocks_directory: String) -> Result(Bool, String) {
+pub fn recording_mode_active(
+  mocks_directory: String,
+) -> Result(Bool, RecorderError) {
   use rec <- map(
     new()
     |> directory(mocks_directory)

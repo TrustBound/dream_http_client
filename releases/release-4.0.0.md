@@ -171,6 +171,14 @@ Format:
 {method}_{host}_{path}_{key_hash}_{content_hash}.json
 ```
 
+## What's New
+
+Transform requests and responses before saving them. Ambiguous playback now reports an error.
+
+## Testing
+
+Check matching against existing recordings and confirm that transformers remove sensitive fields. The original notes do not list a test total.
+
 ## Upgrading
 
 Update your dependency:
@@ -179,3 +187,11 @@ Update your dependency:
 [dependencies]
 dream_http_client = ">= 4.0.0 and < 5.0.0"
 ```
+
+## Documentation
+
+[API documentation for 4.0.0](https://hexdocs.pm/dream_http_client/4.0.0/)
+
+## Community
+
+[Report a reproducible issue](https://github.com/TrustBound/dream_http_client/issues) with the client and OTP versions.

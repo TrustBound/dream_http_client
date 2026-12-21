@@ -1,10 +1,14 @@
 //// Recorded requests and responses that tests use as input.
 
+import dream_http_client/client.{
+  type SendError, type TransportError, RequestError, ResponseError,
+}
 import dream_http_client/recording.{
   type RecordedRequest, type RecordedResponse, type Recording, BlockingResponse,
   RecordedRequest, Recording, StreamingResponse,
 }
-import dream_http_client/storage.{load_recordings}
+import dream_http_client/storage.{type StorageError, load_recordings}
+import gleam/bit_array.{concat}
 import gleam/http.{Get, Http, Post}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -67,9 +71,30 @@ pub fn recording_at(
 }
 
 /// The status of each recording saved in `path`.
-pub fn saved_statuses(path: String) -> Result(List(Int), String) {
+pub fn saved_statuses(path: String) -> Result(List(Int), StorageError) {
   load_recordings(path)
   |> result.map(list.map(_, status_of))
+}
+
+/// The recorded stream status and all its bytes, with an empty body for a blocking response.
+pub fn get_streamed_response(entry: Recording) -> #(Int, BitArray) {
+  case entry.response {
+    StreamingResponse(status, _headers, chunks) -> #(
+      status,
+      list.map(chunks, fn(chunk) { chunk.data }) |> concat,
+    )
+    BlockingResponse(status, _headers, _body) -> #(status, <<>>)
+  }
+}
+
+/// The response status and bytes, preserving the transport error if no server answered.
+pub fn get_error_response(
+  error: SendError,
+) -> Result(#(Int, BitArray), TransportError) {
+  case error {
+    ResponseError(response) -> Ok(#(response.status, response.body))
+    RequestError(transport) -> Error(transport)
+  }
 }
 
 fn status_of(entry: Recording) -> Int {

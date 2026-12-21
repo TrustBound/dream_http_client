@@ -41,29 +41,29 @@ You also need the certificate authority of the service, as a PEM file: a text fi
 
 | Your situation | Use | Why |
 |:---|:---|:---|
-| One internal service among public APIs | `certificate_authority_file(path)` on that service's base request | Only those requests trust the private authority. Public APIs keep the system authorities. |
-| Every HTTPS request goes to services of one private authority | `default_certificate_authority_file(path)` in the transport configuration | You set it once. A request can still name its own file. |
+| One internal service among public APIs | `set_certificate_authority_file(path)` on that service's base request | Only those requests trust the private authority. Public APIs keep the system authorities. |
+| Every HTTPS request goes to services of one private authority | `set_default_certificate_authority_file(path)` in the transport configuration | You set it once. A request can still name its own file. |
 | Public HTTPS APIs only | Nothing | The client trusts the authorities of your system by default. |
 
 ## Step 1: See the handshake fail
 
 Start with what goes wrong. Here's a client for the internal service, with a base request and one endpoint function:
 
-### A client for an internal HTTPS service <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_tls_request.gleam#L7-L25"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### A client for an internal HTTPS service <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_tls_request.gleam#L7-L25"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type ClientRequest, type HttpResponse, type SendError,
-  certificate_authority_file, host, path, port, send,
+  type ClientRequest, type HttpResponse, type SendError, host, new, path, port,
+  send, set_certificate_authority_file,
 }
 
 /// The base request of the internal service. Every request to it trusts
 /// the certificate authority in `ca_file`, and only that one.
 pub fn internal_api(service_port: Int, ca_file: String) -> ClientRequest {
-  client.new()
+  new()
   |> host("localhost")
   |> port(service_port)
-  |> certificate_authority_file(ca_file)
+  |> set_certificate_authority_file(ca_file)
 }
 
 pub fn fetch_greeting(api: ClientRequest) -> Result(HttpResponse, SendError) {
@@ -75,7 +75,7 @@ pub fn fetch_greeting(api: ClientRequest) -> Result(HttpResponse, SendError) {
 
 Send `fetch_greeting` with a base request that has no certificate authority file, `client.new() |> host("localhost") |> port(service_port)`, and the client checks the server's certificate against your system's authorities. None of them signed it, so the handshake fails:
 
-### The request with no file <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_tls_unknown_ca.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The request with no file <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_tls_unknown_ca.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 Error(RequestError(ConnectFailed("{tls_alert,{unknown_ca,...")))
@@ -85,9 +85,9 @@ The reason is the error that Erlang's `ssl` application gave, as text. `unknown_
 
 ## Step 2: Trust the private authority for one service
 
-`internal_api` in the snippet above already has the fix: `certificate_authority_file(ca_file)`. With it, the request trusts the authorities in that file instead of the system's, the same as `curl --cacert`:
+`internal_api` in the snippet above already has the fix: `set_certificate_authority_file(ca_file)`. With it, the request trusts the authorities in that file instead of the system's, the same as `curl --cacert`:
 
-### The request with the file of the authority <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_tls_trusted.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The request with the file of the authority <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_tls_trusted.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 fetch_greeting(internal_api(service_port, "certs/internal-ca.pem"))
@@ -104,7 +104,7 @@ A few things to know:
 
 Two mistakes are common, and they look different:
 
-### Two mistakes with the file <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_tls_mistakes.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Two mistakes with the file <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_tls_mistakes.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 the file holds another authority   -> Error(RequestError(ConnectFailed("{tls_alert,{unknown_ca,...")))
@@ -120,21 +120,22 @@ Both are `ConnectFailed`, so the request never reached the service. Matching on 
 
 If every service your program calls is signed by the same private authority, set the file once in the transport configuration:
 
-### Trust the company authority by default <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_tls_default.gleam#L6-L14"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Trust the company authority by default <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_tls_default.gleam#L6-L15"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  configure_transport, default_certificate_authority_file,
+  apply_transport_config, set_default_certificate_authority_file,
+  transport_config,
 }
 
 pub fn trust_company_ca(ca_file: String) -> Nil {
-  client.transport_config()
-  |> default_certificate_authority_file(ca_file)
-  |> configure_transport()
+  transport_config()
+  |> set_default_certificate_authority_file(ca_file)
+  |> apply_transport_config()
 }
 ```
 
-After `trust_company_ca("certs/internal-ca.pem")`, a request with no file of its own trusts that authority: `fetch_greeting(client.new() |> host("localhost") |> port(service_port))` returns status 200. A request that names its own file with `certificate_authority_file` uses its own file instead. `client.get_default_certificate_authority_file(config)` reads the setting back, and it's `None` until you set it.
+After `trust_company_ca("certs/internal-ca.pem")`, a request with no file of its own trusts that authority: `fetch_greeting(client.new() |> host("localhost") |> port(service_port))` returns status 200. A request that names its own file with `set_certificate_authority_file` uses its own file instead. `client.get_default_certificate_authority_file(config)` reads the setting back, and it's `None` until you set it.
 
 `configure_transport` applies the whole configuration, so set the default authority in the same configuration as your other transport settings. The [Controlling connections](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/connection-pools.md#step-5-tune-the-transport-for-a-busy-service) guide explains why.
 
@@ -144,7 +145,7 @@ Over HTTPS, the client and the server agree on the protocol during the handshake
 
 That matters for load: many requests at once to an HTTP/2 service share one connection, as [Controlling connections](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/connection-pools.md#step-2-share-one-connection-with-http2) shows. You don't have to do anything to get it.
 
-The handshake has its own time limit, `tls_handshake_timeout`, which is 10 seconds by default and part of the transport configuration.
+The handshake has its own time limit, `set_tls_handshake_timeout`, which is 10 seconds by default and part of the transport configuration.
 
 ## Test your code
 
@@ -158,18 +159,20 @@ gleam add --dev dream_http_server
 
 Here's a test module for `fetch_greeting`. It takes the three file paths as a `TestFiles` value, so your `tests()` function passes the paths of your files. It uses [dream_test](https://hexdocs.pm/dream_test), set up as in [Getting started](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/getting-started.md#test-your-code):
 
-### Test the internal client against a local HTTPS server <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_tls_testing.gleam#L6-L53"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Test the internal client against a local HTTPS server <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_tls_testing.gleam#L6-L55"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/bytes_tree
-import gleam/erlang/process
+import gleam/bytes_tree.{from_string}
+import gleam/erlang/process.{kill, unlink}
 import gleam/http/request.{type Request}
 import gleam/http/response.{type Response}
-import gleam/result
-import mist
+import gleam/result.{map}
+import mist.{
+  type Connection, type ResponseData, Bytes, bind, new, port, start, with_tls,
+}
 import snippets/guide_tls_request.{fetch_greeting, internal_api}
 
 /// The test certificate files: the server's certificate and key, and the
@@ -183,18 +186,18 @@ pub fn tests_with(files: TestFiles) -> TestSuite {
     it("trusts the server of the test certificate authority", fn() {
       // Arrange
       let assert Ok(server) =
-        mist.new(answer)
-        |> mist.bind("localhost")
-        |> mist.port(19_987)
-        |> mist.with_tls(certfile: files.certfile, keyfile: files.keyfile)
-        |> mist.start
+        new(answer)
+        |> bind("localhost")
+        |> port(19_987)
+        |> with_tls(certfile: files.certfile, keyfile: files.keyfile)
+        |> start
 
       // Act
       let greeting =
         fetch_greeting(internal_api(19_987, files.ca_file))
-        |> result.map(fn(response) { response.body })
-      process.unlink(server.pid)
-      process.kill(server.pid)
+        |> map(fn(response) { response.body })
+      unlink(server.pid)
+      kill(server.pid)
 
       // Assert
       greeting
@@ -205,9 +208,9 @@ pub fn tests_with(files: TestFiles) -> TestSuite {
   ])
 }
 
-fn answer(_request: Request(mist.Connection)) -> Response(mist.ResponseData) {
+fn answer(_request: Request(Connection)) -> Response(ResponseData) {
   response.new(200)
-  |> response.set_body(mist.Bytes(bytes_tree.from_string("hello over tls")))
+  |> response.set_body(Bytes(from_string("hello over tls")))
 }
 ```
 
@@ -219,13 +222,13 @@ fn answer(_request: Request(mist.Connection)) -> Response(mist.ResponseData) {
 
 **A relative path that depends on where you run.** *Symptom:* `{error,enoent}` in production, but not on your machine. *Fix:* the path is read when the connection opens, relative to the program's working directory. Use an absolute path, or one your release builds from its own directory.
 
-**Setting the default authority, then a transport setting.** *Symptom:* the default authority stops working after another part of the program applies its own transport configuration. *Fix:* `configure_transport` sets every setting. Apply one configuration with all of them.
+**Setting the default authority, then a transport setting.** *Symptom:* the default authority stops working after another part of the program applies its own transport configuration. *Fix:* `apply_transport_config` sets every setting. Apply one configuration with all of them.
 
-**Expecting the file to add to the system authorities.** *Symptom:* a request with `certificate_authority_file` fails against a public API. *Fix:* the file replaces the system authorities for that request. Keep public APIs on base requests without the file.
+**Expecting the file to add to the system authorities.** *Symptom:* a request with `set_certificate_authority_file` fails against a public API. *Fix:* the file replaces the system authorities for that request. Keep public APIs on base requests without the file.
 
 ## Where to go next
 
 - [Controlling connections](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/connection-pools.md): how HTTP/2 shares one connection, and how to tune the transport.
 - [Handling errors, timeouts and retries](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/errors.md): what to do with a `ConnectFailed`.
 - [Settings reference](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/settings-reference.md): every setting and its default.
-- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/client.html): `certificate_authority_file`, `default_certificate_authority_file` and `protocols`.
+- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/client.html): `set_certificate_authority_file`, `set_default_certificate_authority_file` and `protocols`.

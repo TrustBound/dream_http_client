@@ -2,13 +2,14 @@
 //// start_stream in record, playback and passthrough mode.
 
 import dream_http_client/client.{
-  ConnectFailed, Header, HttpResponse, RequestError, ResponseError, Unexpected,
-  add_header, await_stream, get_recorder, on_stream_chunk, on_stream_end,
-  on_stream_error, query, start_stream, stream_yielder,
+  type HttpResponse, type SendError, type TransportError, ConnectFailed, Header,
+  HttpResponse, RecordingFailed, RequestError, ResponseError, Unexpected,
+  add_header, get_recorder, query, run_until_stream_ends, set_chunk_handler,
+  set_end_handler, set_error_handler, start_stream, stream_yielder,
 }
 import dream_http_client/recorder.{
-  Passthrough, Playback, Record, directory, mode, new, request_transformer,
-  response_transformer, start, stop,
+  AmbiguousRecordings, Passthrough, Playback, Record, directory, mode, new,
+  set_request_transformer, set_response_transformer, start, stop,
 }
 import dream_http_client/recording.{
   BlockingResponse, Chunk, RecordedRequest, Recording, StreamingResponse,
@@ -19,11 +20,12 @@ import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/mailbox.{drain, drain_bits}
 import fixtures/mock_server.{closed_port, get}
-import fixtures/recorded.{ok_response, text_request}
+import fixtures/recorded.{
+  get_error_response, get_streamed_response, ok_response, text_request,
+}
 import fixtures/temp_directory
 import fixtures/transformers.{scrub_auth_and_body, scrub_cookies_and_body}
-import gleam/bit_array
-import gleam/bytes_tree.{to_bit_array}
+import gleam/bytes_tree.{concat, to_bit_array}
 import gleam/erlang/process.{new_subject, receive}
 import gleam/list.{key_find}
 import gleam/option.{Some, is_some}
@@ -110,12 +112,7 @@ pub fn tests() -> TestSuite {
           get("/status/404")
           |> client.recorder(rec)
           |> client.send
-          |> map_error(fn(error) {
-            case error {
-              ResponseError(response) -> Ok(response)
-              RequestError(transport) -> Error(transport)
-            }
-          })
+          |> map_error(get_response_error)
         let assert Ok(Nil) = stop(rec)
 
         // Assert
@@ -245,9 +242,12 @@ pub fn tests() -> TestSuite {
         |> should
         |> be_equal(
           Error(
-            RequestError(Unexpected(
-              "Ambiguous recording match for key: GEThttp://localhost:9876/text (2 recordings)",
-            )),
+            RequestError(
+              RecordingFailed(AmbiguousRecordings(
+                "GEThttp://localhost:9876/text",
+                2,
+              )),
+            ),
           ),
         )
         |> or_fail_with("An ambiguous match should be an error")
@@ -300,12 +300,7 @@ pub fn tests() -> TestSuite {
           get("/status/418")
           |> client.recorder(rec)
           |> client.send
-          |> map_error(fn(error) {
-            case error {
-              ResponseError(response) -> Ok(#(response.status, response.body))
-              RequestError(transport) -> Error(transport)
-            }
-          })
+          |> map_error(get_error_response)
         let assert Ok(Nil) = stop(rec)
 
         // Assert
@@ -324,14 +319,7 @@ pub fn tests() -> TestSuite {
         let assert Ok(Nil) = stop(rec)
         let value =
           load_recordings(path)
-          |> result.map(
-            list.map(_, fn(entry) {
-              case entry.response {
-                BlockingResponse(status, _headers, body) -> #(status, body)
-                StreamingResponse(status, _headers, _chunks) -> #(status, <<>>)
-              }
-            }),
-          )
+          |> result.map(list.map(_, get_blocking_response))
 
         // Assert
         value
@@ -349,16 +337,7 @@ pub fn tests() -> TestSuite {
         let assert Ok(Nil) = stop(rec)
         let value =
           load_recordings(path)
-          |> result.map(
-            list.map(_, fn(entry) {
-              case entry.response {
-                BlockingResponse(_status, headers, _body) ->
-                  key_find(headers, "content-type")
-                StreamingResponse(_status, headers, _chunks) ->
-                  key_find(headers, "content-type")
-              }
-            }),
-          )
+          |> result.map(list.map(_, get_saved_content_type))
 
         // Assert
         value
@@ -373,7 +352,7 @@ pub fn tests() -> TestSuite {
           new()
           |> directory(path)
           |> mode(Record)
-          |> response_transformer(scrub_cookies_and_body)
+          |> set_response_transformer(scrub_cookies_and_body)
           |> start()
 
         // Act
@@ -385,16 +364,7 @@ pub fn tests() -> TestSuite {
         let assert Ok(Nil) = stop(rec)
         let saved_body =
           load_recordings(path)
-          |> result.map(
-            list.map(_, fn(entry) {
-              case entry.response {
-                BlockingResponse(_status, _headers, body) -> body
-                StreamingResponse(_status, _headers, _chunks) -> <<
-                  "stream",
-                >>
-              }
-            }),
-          )
+          |> result.map(list.map(_, get_saved_body))
         let value = #(sent, saved_body)
 
         // Assert
@@ -412,7 +382,7 @@ pub fn tests() -> TestSuite {
           new()
           |> directory(path)
           |> mode(Record)
-          |> request_transformer(scrub_auth_and_body)
+          |> set_request_transformer(scrub_auth_and_body)
           |> start()
         let assert Ok(_sent) =
           get("/text")
@@ -424,7 +394,7 @@ pub fn tests() -> TestSuite {
           new()
           |> directory(path)
           |> mode(Playback)
-          |> request_transformer(scrub_auth_and_body)
+          |> set_request_transformer(scrub_auth_and_body)
           |> start()
 
         // Act
@@ -493,7 +463,7 @@ pub fn tests() -> TestSuite {
           stream_yielder(request)
           |> to_list
           |> all
-          |> result.map(fn(chunks) { bytes_tree.concat(chunks) |> to_bit_array })
+          |> result.map(fn(chunks) { concat(chunks) |> to_bit_array })
         let assert Ok(Nil) = stop(rec)
 
         // Assert
@@ -548,7 +518,7 @@ pub fn tests() -> TestSuite {
           stream_yielder(request)
           |> to_list
           |> all
-          |> result.map(fn(chunks) { bytes_tree.concat(chunks) |> to_bit_array })
+          |> result.map(fn(chunks) { concat(chunks) |> to_bit_array })
         let assert Ok(Nil) = stop(rec)
 
         // Assert
@@ -576,17 +546,7 @@ pub fn tests() -> TestSuite {
         let assert Ok(Nil) = stop(rec)
         let value =
           load_recordings(path)
-          |> result.map(
-            list.map(_, fn(entry) {
-              case entry.response {
-                StreamingResponse(status, _headers, chunks) -> #(
-                  status,
-                  list.map(chunks, fn(chunk) { chunk.data }) |> bit_array.concat,
-                )
-                BlockingResponse(status, _headers, _body) -> #(status, <<>>)
-              }
-            }),
-          )
+          |> result.map(list.map(_, get_streamed_response))
 
         // Assert
         value
@@ -624,7 +584,7 @@ pub fn tests() -> TestSuite {
           stream_yielder(request)
           |> to_list
           |> all
-          |> result.map(fn(chunks) { bytes_tree.concat(chunks) |> to_bit_array })
+          |> result.map(fn(chunks) { concat(chunks) |> to_bit_array })
         let assert Ok(Nil) = stop(rec)
 
         // Assert
@@ -665,12 +625,12 @@ pub fn tests() -> TestSuite {
         let request =
           get("/text")
           |> client.recorder(rec)
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let end = receive(ended, 10_000)
         let value = #(end, drain_bits(chunks))
         let assert Ok(Nil) = stop(rec)
@@ -703,12 +663,12 @@ pub fn tests() -> TestSuite {
         let request =
           get("/text")
           |> client.recorder(rec)
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let end = receive(ended, 10_000)
         let value = #(end, drain_bits(chunks))
         let assert Ok(Nil) = stop(rec)
@@ -731,12 +691,12 @@ pub fn tests() -> TestSuite {
         let request =
           get("/stream/fast")
           |> client.recorder(rec)
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let end = receive(ended, 10_000)
         let value = #(end, drain_bits(chunks))
         let assert Ok(Nil) = stop(rec)
@@ -761,29 +721,18 @@ pub fn tests() -> TestSuite {
         let request =
           get("/stream/fast")
           |> client.recorder(rec)
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
+          |> set_end_handler(fn(_headers) { process.send(ended, True) })
+          |> set_error_handler(fn(_failure) { process.send(ended, False) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let assert Ok(True) = receive(ended, 10_000)
         let _chunks = drain(chunks)
         let assert Ok(Nil) = stop(rec)
         let value =
           load_recordings(path)
-          |> result.map(
-            list.map(_, fn(entry) {
-              case entry.response {
-                StreamingResponse(status, _headers, recorded_chunks) -> #(
-                  status,
-                  list.map(recorded_chunks, fn(chunk) { chunk.data })
-                    |> bit_array.concat,
-                )
-                BlockingResponse(status, _headers, _body) -> #(status, <<>>)
-              }
-            }),
-          )
+          |> result.map(list.map(_, get_streamed_response))
 
         // Assert
         value
@@ -891,7 +840,7 @@ pub fn tests() -> TestSuite {
           stream_yielder(request)
           |> to_list
           |> all
-          |> result.map(fn(chunks) { bytes_tree.concat(chunks) |> to_bit_array })
+          |> result.map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -909,11 +858,11 @@ pub fn tests() -> TestSuite {
         let request =
           get("/get")
           |> query("stream_key=abc")
-          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> set_chunk_handler(fn(data) { process.send(chunks, data) })
 
         // Act
-        let assert Ok(handle) = start_stream(request)
-        await_stream(handle)
+        let handle = start_stream(request)
+        run_until_stream_ends(handle)
         let value = drain_bits(chunks)
 
         // Assert
@@ -986,4 +935,38 @@ pub fn tests() -> TestSuite {
       }),
     ]),
   ])
+}
+
+fn get_response_error(
+  error: SendError,
+) -> Result(HttpResponse, TransportError) {
+  case error {
+    ResponseError(response) -> Ok(response)
+    RequestError(transport) -> Error(transport)
+  }
+}
+
+fn get_blocking_response(entry: recording.Recording) -> #(Int, BitArray) {
+  case entry.response {
+    BlockingResponse(status, _headers, body) -> #(status, body)
+    StreamingResponse(status, _headers, _chunks) -> #(status, <<>>)
+  }
+}
+
+fn get_saved_content_type(entry: recording.Recording) -> Result(String, Nil) {
+  case entry.response {
+    BlockingResponse(_status, headers, _body) ->
+      key_find(headers, "content-type")
+    StreamingResponse(_status, headers, _chunks) ->
+      key_find(headers, "content-type")
+  }
+}
+
+fn get_saved_body(entry: recording.Recording) -> BitArray {
+  case entry.response {
+    BlockingResponse(_status, _headers, body) -> body
+    StreamingResponse(_status, _headers, _chunks) -> <<
+      "stream",
+    >>
+  }
 }

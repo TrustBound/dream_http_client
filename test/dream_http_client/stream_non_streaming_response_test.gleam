@@ -6,9 +6,9 @@
 //// errors through the existing error paths.
 
 import dream_http_client/client.{
-  HttpFailure, TransportFailure, await_stream, is_stream_active, on_stream_chunk,
-  on_stream_end, on_stream_error, start_stream, stream_failure_to_string,
-  stream_yielder,
+  HttpFailure, TransportFailure, is_stream_active, run_until_stream_ends,
+  set_chunk_handler, set_end_handler, set_error_handler, start_stream,
+  stream_failure_to_string, stream_yielder,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -30,12 +30,12 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/status/401")
-          |> on_stream_error(fn(failure) {
+          |> set_error_handler(fn(failure) {
             send(errors, stream_failure_to_string(failure))
           })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let reason = receive(errors, 3000)
 
         // Assert
@@ -49,12 +49,12 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/status/500")
-          |> on_stream_error(fn(failure) {
+          |> set_error_handler(fn(failure) {
             send(errors, stream_failure_to_string(failure))
           })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let reason = receive(errors, 3000)
 
         // Assert
@@ -68,12 +68,12 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/status/403")
-          |> on_stream_error(fn(failure) {
+          |> set_error_handler(fn(failure) {
             send(errors, stream_failure_to_string(failure))
           })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let reason = receive(errors, 3000)
 
         // Assert
@@ -87,12 +87,12 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/status/429")
-          |> on_stream_error(fn(failure) {
+          |> set_error_handler(fn(failure) {
             send(errors, stream_failure_to_string(failure))
           })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let reason = receive(errors, 3000)
 
         // Assert
@@ -106,12 +106,12 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/status/401")
-          |> on_stream_error(fn(failure) { send(errors, failure) })
-        let assert Ok(handle) = start_stream(request)
+          |> set_error_handler(fn(failure) { send(errors, failure) })
+        let handle = start_stream(request)
         let assert Ok(_failure) = receive(errors, 3000)
 
         // Act
-        await_stream(handle)
+        run_until_stream_ends(handle)
 
         // Assert
         is_stream_active(handle)
@@ -124,10 +124,10 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/status/401")
-          |> on_stream_error(fn(failure) { send(errors, failure) })
+          |> set_error_handler(fn(failure) { send(errors, failure) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let content_type =
           receive(errors, 3000)
           |> try(fn(failure) {
@@ -153,9 +153,9 @@ pub fn tests() -> TestSuite {
         let ended = new_subject()
         let request =
           get("/stream/fast")
-          |> on_stream_chunk(fn(data) { send(chunks, data) })
-          |> on_stream_end(fn(_headers) { send(ended, True) })
-        let assert Ok(_handle) = start_stream(request)
+          |> set_chunk_handler(fn(data) { send(chunks, data) })
+          |> set_end_handler(fn(_headers) { send(ended, True) })
+        let _handle = start_stream(request)
 
         // Act
         let end = receive(ended, 5000)

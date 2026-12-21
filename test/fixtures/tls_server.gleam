@@ -2,8 +2,8 @@
 //// authority tests.
 
 import dream_http_client/client.{
-  type ClientRequest, configure_transport, default_certificate_authority_file,
-  host, method, scheme, transport_config,
+  type ClientRequest, apply_transport_config, host, method, scheme,
+  set_default_certificate_authority_file, transport_config,
 }
 import gleam/bytes_tree.{from_string}
 import gleam/erlang/process.{type Pid, sleep}
@@ -50,10 +50,10 @@ pub fn with_default_certificate_authority_file(
   body: fn() -> a,
 ) -> a {
   transport_config()
-  |> default_certificate_authority_file(path)
-  |> configure_transport()
+  |> set_default_certificate_authority_file(path)
+  |> apply_transport_config()
   let result = body()
-  configure_transport(transport_config())
+  apply_transport_config(transport_config())
   result
 }
 
@@ -70,10 +70,7 @@ pub fn request(port: Int) -> ClientRequest {
 fn handle(request: Request(Connection)) -> Response(ResponseData) {
   case request.method, request.path {
     Get, "/tls" -> hello()
-    Get, "/tls/slow" -> {
-      sleep(300)
-      hello()
-    }
+    Get, "/tls/slow" -> get_slow_response()
     _, _ ->
       response.new(404)
       |> set_body(Bytes(bytes_tree.new()))
@@ -91,3 +88,8 @@ fn write_certificates(directory: String) -> #(String, String, String, String)
 
 @external(erlang, "certificate_authority_ffi", "stop_supervisor")
 fn stop_supervisor(supervisor: Pid) -> Nil
+
+fn get_slow_response() -> Response(ResponseData) {
+  sleep(300)
+  hello()
+}

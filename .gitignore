@@ -2,3 +2,14 @@
 *.ez
 /build
 erl_crash.dump
+
+# Keep credentials and machine-local settings out of Git.
+**/.env
+**/.env.*
+**/*.key
+**/*.p12
+**/*.pem
+!**/.env.example
+!test/**/*.key
+!test/**/*.p12
+!test/**/*.pem

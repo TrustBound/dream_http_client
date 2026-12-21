@@ -1,6 +1,7 @@
 import dream_http_client/recording.{
   BlockingResponse, Chunk, RecordedRequest, Recording, RecordingFile,
-  StreamingResponse, decode_recording_file, encode_recording_file,
+  StreamingResponse, encode_recording_file, format_json_error,
+  parse_recording_file,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -13,7 +14,7 @@ import gleam/http.{
 import gleam/json.{to_string}
 import gleam/list
 import gleam/option.{None, Some}
-import gleam/result
+import gleam/result.{map_error}
 import gleam/string.{contains}
 
 pub fn tests() -> TestSuite {
@@ -107,7 +108,7 @@ pub fn tests() -> TestSuite {
           "{\"version\":\"1.0\",\"entries\":[{\"request\":{\"method\":\"GET\",\"scheme\":\"https\",\"host\":\"api.example.com\",\"port\":null,\"path\":\"/users\",\"query\":null,\"headers\":[],\"body\":\"\"},\"response\":{\"mode\":\"blocking\",\"status\":200,\"headers\":[],\"body\":\"{\\\"users\\\": []}\"}}]}"
 
         // Act
-        let decoded = decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
@@ -141,7 +142,7 @@ pub fn tests() -> TestSuite {
           "{\"version\":\"1.0\",\"entries\":[{\"request\":{\"method\":\"GET\",\"scheme\":\"https\",\"host\":\"api.example.com\",\"port\":null,\"path\":\"/stream\",\"query\":null,\"headers\":[],\"body\":\"\"},\"response\":{\"mode\":\"streaming\",\"status\":200,\"headers\":[],\"chunks\":[{\"data\":\"chunk1\",\"delay_ms\":50},{\"data\":\"/wA=\",\"data_encoding\":\"base64\",\"delay_ms\":10}]}}]}"
 
         // Act
-        let decoded = decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
@@ -177,7 +178,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let decoded =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(entry) { entry.response })
           })
@@ -204,7 +205,7 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":\"1.0\",\"entries\":[]}"
 
         // Act
-        let decoded = decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
@@ -217,10 +218,11 @@ pub fn tests() -> TestSuite {
         let text = "{invalid json}"
 
         // Act
-        let decoded = decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Unexpected byte: 0x69"))
         |> or_fail_with("Invalid JSON should give the unexpected byte")
@@ -230,10 +232,11 @@ pub fn tests() -> TestSuite {
         let text = "\"\\uZZZZ\""
 
         // Act
-        let decoded = decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Unexpected sequence: \\uZZZZ"))
         |> or_fail_with("A bad escape should give the unexpected sequence")
@@ -243,10 +246,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":"
 
         // Act
-        let decoded = decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Unexpected end of JSON input"))
         |> or_fail_with("Truncated JSON should give unexpected end")
@@ -256,10 +260,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":\"1.0\"}"
 
         // Act
-        let decoded = decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Expected Field, found Nothing at entries"))
         |> or_fail_with("A missing entries field should be named")
@@ -269,10 +274,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":null,\"entries\":[]}"
 
         // Act
-        let decoded = decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Expected String, found Nil at version"))
         |> or_fail_with("A null version should be named")
@@ -282,10 +288,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"entries\":[]}"
 
         // Act
-        let decoded = decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Expected Field, found Nothing at version"))
         |> or_fail_with("A missing version should be named")
@@ -509,7 +516,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -527,7 +534,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -545,7 +552,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -563,7 +570,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -581,7 +588,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -599,7 +606,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -617,7 +624,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -635,7 +642,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -653,7 +660,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -671,7 +678,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -689,7 +696,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.scheme })
           })
@@ -707,7 +714,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.response })
           })
@@ -754,7 +761,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) {
               case e.response {
@@ -777,7 +784,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.body })
           })
@@ -795,7 +802,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.body })
           })
@@ -813,7 +820,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.response })
           })
@@ -837,7 +844,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) { encode_recording_file(file) |> to_string })
 
         // Assert
@@ -853,10 +860,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":\"\\x\"}"
 
         // Act
-        let value = decode_recording_file(text)
+        let value = parse_recording_file(text)
 
         // Assert
         value
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Unexpected byte: 0x78"))
         |> or_fail_with("A bad escape should be named")
@@ -890,7 +898,7 @@ pub fn tests() -> TestSuite {
         let decoded =
           encode_recording_file(file)
           |> to_string
-          |> decode_recording_file
+          |> parse_recording_file
 
         // Assert
         decoded

@@ -9,9 +9,9 @@
 
 import dream_http_client/client.{
   type HttpResponse, type LogLevel, type SendError, LogDebug, LogError, LogInfo,
-  LogNone, LogWarning, configure_transport, get_idle_timeout,
-  get_max_concurrent_streams, get_max_connections, host, idle_timeout, log_level,
-  new, scheme, send, timeout, transport_config,
+  LogNone, LogWarning, apply_transport_config, get_idle_timeout,
+  get_max_concurrent_streams, get_max_connections, host, new, scheme, send,
+  set_idle_timeout, set_log_level, timeout, transport_config,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -117,7 +117,7 @@ pub fn tests() -> TestSuite {
         let outcomes =
           send_all(repeat(request |> timeout(500), 4))
           |> describe_all()
-        configure_transport(transport_config())
+        apply_transport_config(transport_config())
         let lines = [
           "send_all of four requests            -> "
             <> inspect(statuses)
@@ -185,7 +185,7 @@ pub fn tests() -> TestSuite {
           configure_busy_service()
           let _statuses = send_all(repeat(get("/stream/fast"), 4))
           let count = connection_count()
-          configure_transport(transport_config())
+          apply_transport_config(transport_config())
 
           // Assert
           count
@@ -201,11 +201,11 @@ pub fn tests() -> TestSuite {
 
         // Act
         transport_config()
-        |> idle_timeout(30_000)
-        |> configure_transport()
+        |> set_idle_timeout(30_000)
+        |> apply_transport_config()
         let _statuses = send_all(repeat(get("/stream/fast"), 4))
         let count = connection_count()
-        configure_transport(transport_config())
+        apply_transport_config(transport_config())
 
         // Assert
         count
@@ -280,8 +280,8 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         transport_config()
-        |> log_level(LogInfo)
-        |> configure_transport()
+        |> set_log_level(LogInfo)
+        |> apply_transport_config()
 
         // Act
         let #(_results, lines) =
@@ -297,7 +297,7 @@ pub fn tests() -> TestSuite {
             5,
             log_wait_ms,
           )
-        configure_transport(transport_config())
+        apply_transport_config(transport_config())
 
         // Assert
         output_file.lines(sort(unique(lines), compare))
@@ -403,8 +403,8 @@ const connection_down_line =
 fn log_lines_at(level: LogLevel, count: Int) -> List(String) {
   restart_application()
   transport_config()
-  |> log_level(level)
-  |> configure_transport()
+  |> set_log_level(level)
+  |> apply_transport_config()
   let #(_results, lines) =
     capture(
       fn() {
@@ -416,7 +416,7 @@ fn log_lines_at(level: LogLevel, count: Int) -> List(String) {
       count,
       wait_for(count),
     )
-  configure_transport(transport_config())
+  apply_transport_config(transport_config())
   lines
   |> unique()
   |> sort(compare)

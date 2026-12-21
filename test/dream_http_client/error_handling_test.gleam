@@ -5,10 +5,10 @@
 //// text of every error.
 
 import dream_http_client/client.{
-  Cancel, CompressionError, ConnectError, ConnectFailed, ConnectionError,
-  EnhanceYourCalm, FlowControlError, FrameSizeError, Goaway, Http11Required,
-  HttpFailure, HttpResponse, InadequateSecurity, InternalError, NoError,
-  ProcessDown, ProtocolError, RefusedStream, RemoteClosed, RequestError,
+  type SendError, Cancel, CompressionError, ConnectError, ConnectFailed,
+  ConnectionError, EnhanceYourCalm, FlowControlError, FrameSizeError, Goaway,
+  Http11Required, HttpFailure, HttpResponse, InadequateSecurity, InternalError,
+  NoError, ProcessDown, ProtocolError, RefusedStream, RemoteClosed, RequestError,
   ResponseError, SettingsTimeout, StreamClosed, StreamReset, TimedOut,
   TransportFailure, Unexpected, UnknownErrorCode, add_header, body, send,
   stream_failure_to_string, transport_error_to_string,
@@ -17,6 +17,7 @@ import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/mock_server.{closed_port, get}
+import fixtures/recorded.{get_error_response}
 import gleam/http.{Post}
 import gleam/list.{find}
 import gleam/result.{map_error}
@@ -84,12 +85,7 @@ pub fn tests() -> TestSuite {
         // Act
         let value =
           send(request)
-          |> map_error(fn(error) {
-            case error {
-              ResponseError(response) -> Ok(#(response.status, response.body))
-              RequestError(transport) -> Error(transport)
-            }
-          })
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -104,12 +100,7 @@ pub fn tests() -> TestSuite {
         // Act
         let value =
           send(request)
-          |> map_error(fn(error) {
-            case error {
-              ResponseError(response) -> Ok(#(response.status, response.body))
-              RequestError(transport) -> Error(transport)
-            }
-          })
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -124,12 +115,7 @@ pub fn tests() -> TestSuite {
         // Act
         let value =
           send(request)
-          |> map_error(fn(error) {
-            case error {
-              ResponseError(response) -> Ok(#(response.status, response.body))
-              RequestError(transport) -> Error(transport)
-            }
-          })
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -144,12 +130,7 @@ pub fn tests() -> TestSuite {
         // Act
         let value =
           send(request)
-          |> map_error(fn(error) {
-            case error {
-              ResponseError(response) -> Ok(#(response.status, response.body))
-              RequestError(transport) -> Error(transport)
-            }
-          })
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -164,12 +145,7 @@ pub fn tests() -> TestSuite {
         // Act
         let value =
           send(request)
-          |> map_error(fn(error) {
-            case error {
-              ResponseError(response) -> Ok(#(response.status, response.body))
-              RequestError(transport) -> Error(transport)
-            }
-          })
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -281,16 +257,7 @@ pub fn tests() -> TestSuite {
         // Act
         let value =
           send(request)
-          |> map_error(fn(error) {
-            case error {
-              ResponseError(response) ->
-                find(response.headers, fn(header) {
-                  lowercase(header.name) == "content-type"
-                })
-                |> result.map(fn(header) { header.value })
-              RequestError(_) -> Error(Nil)
-            }
-          })
+          |> map_error(get_error_content_type)
 
         // Assert
         value
@@ -496,4 +463,15 @@ pub fn tests() -> TestSuite {
       }),
     ]),
   ])
+}
+
+fn get_error_content_type(error: SendError) -> Result(String, Nil) {
+  case error {
+    ResponseError(response) ->
+      find(response.headers, fn(header) {
+        lowercase(header.name) == "content-type"
+      })
+      |> result.map(fn(header) { header.value })
+    RequestError(_) -> Error(Nil)
+  }
 }

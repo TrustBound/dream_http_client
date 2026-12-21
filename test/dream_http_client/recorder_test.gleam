@@ -1,7 +1,9 @@
+import dream_http_client/client.{RecordingFailed, transport_error_to_string}
 import dream_http_client/recorder.{
-  Passthrough, Playback, Record, add_recording, directory, find_recording,
+  MissingDirectory, Passthrough, Playback, Record, StartFailed, add_recording,
+  apply_response_transformer, directory, find_recording, format_recorder_error,
   get_recordings, is_playback_mode, is_record_mode, key, mode, new, parse_mode,
-  request_transformer, response_transformer, start, stop, transform_response,
+  set_request_transformer, set_response_transformer, start, stop,
 }
 import dream_http_client/recording.{
   BlockingResponse, RecordedRequest, Recording, StreamingResponse,
@@ -18,11 +20,38 @@ import fixtures/temp_directory
 import fixtures/transformers.{scrub_auth_and_body, scrub_cookies_and_body}
 import gleam/bit_array.{base64_encode}
 import gleam/option.{None, Some, is_some}
-import gleam/result.{map}
+import gleam/otp/actor.{InitTimeout}
+import gleam/result.{map, map_error}
 import simplifile.{create_directory_all, set_permissions_octal, write}
 
 pub fn tests() -> TestSuite {
   describe("dream_http_client/recorder", [
+    it("reports an actor startup timeout at the display boundary", fn() {
+      // Arrange
+      let failure = StartFailed(InitTimeout)
+
+      // Act
+      let text = format_recorder_error(failure)
+
+      // Assert
+      text
+      |> should
+      |> be_equal("Failed to start recorder: InitTimeout")
+      |> or_fail_with("The startup reason should remain visible")
+    }),
+    it(
+      "renders the underlying recorder failure at the transport boundary",
+      fn() {
+        // Act
+        let text = transport_error_to_string(RecordingFailed(MissingDirectory))
+
+        // Assert
+        text
+        |> should
+        |> be_equal("Recorder directory is required for record/playback")
+        |> or_fail_with("The caller should see the missing setting")
+      },
+    ),
     group("start", [
       it("starts in record mode with a directory", fn() {
         // Arrange
@@ -115,6 +144,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         started
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error("Recorder directory is required for record/playback"))
         |> or_fail_with("Record mode should need a directory")
@@ -131,6 +161,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         started
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Failed to load recordings in playback mode: Failed to decode "
@@ -177,6 +208,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         parsed
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Unknown recorder mode: replay. Expected one of: record, playback, passthrough",
@@ -189,6 +221,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         parsed
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Unknown recorder mode: Playback. Expected one of: record, playback, passthrough",
@@ -287,6 +320,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         saved
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Failed to save recording: Failed to write recording file build/test_tmp/recorder_add_read_only/GET_localhost__text_7646ad0d38469745.json: \"eacces\"",
@@ -435,6 +469,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         found
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Ambiguous recording match for key: GEThttp://localhost:9876/text (2 recordings)",
@@ -474,6 +509,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         found
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Ambiguous recording match for key: GEThttp://localhost:9876/text (2 recordings)",
@@ -506,6 +542,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         found
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Ambiguous recording match for key: GEThttp://localhost:9876/text (2 recordings)",
@@ -601,7 +638,7 @@ pub fn tests() -> TestSuite {
           |> directory(path)
           |> mode(Playback)
           |> key(fn(request) { base64_encode(request.body, True) })
-          |> request_transformer(scrub_auth_and_body)
+          |> set_request_transformer(scrub_auth_and_body)
           |> start()
 
         // Act
@@ -627,7 +664,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         let assert Ok(rec) =
           new()
-          |> response_transformer(scrub_cookies_and_body)
+          |> set_response_transformer(scrub_cookies_and_body)
           |> start()
         let response =
           BlockingResponse(
@@ -637,7 +674,8 @@ pub fn tests() -> TestSuite {
           )
 
         // Act
-        let transformed = transform_response(rec, text_request(), response)
+        let transformed =
+          apply_response_transformer(rec, text_request(), response)
         let assert Ok(Nil) = stop(rec)
 
         // Assert
@@ -658,7 +696,8 @@ pub fn tests() -> TestSuite {
         let response = ok_response("untouched data")
 
         // Act
-        let transformed = transform_response(rec, text_request(), response)
+        let transformed =
+          apply_response_transformer(rec, text_request(), response)
         let assert Ok(Nil) = stop(rec)
 
         // Assert
@@ -691,12 +730,13 @@ pub fn tests() -> TestSuite {
         // Arrange
         let assert Ok(rec) =
           new()
-          |> response_transformer(scrub_cookies_and_body)
+          |> set_response_transformer(scrub_cookies_and_body)
           |> start()
         let assert Ok(Nil) = stop(rec)
 
         // Act
-        let value = transform_response(rec, text_request(), ok_response("kept"))
+        let value =
+          apply_response_transformer(rec, text_request(), ok_response("kept"))
 
         // Assert
         value
@@ -746,6 +786,7 @@ pub fn tests() -> TestSuite {
 
         // Assert
         value
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Recorder did not save the recording within 5 seconds",
@@ -762,8 +803,9 @@ pub fn tests() -> TestSuite {
 
         // Assert
         value
+        |> map_error(format_recorder_error)
         |> should
-        |> be_equal(Error("Recorder did not respond within 5 seconds: Nil"))
+        |> be_equal(Error("Recorder did not respond within 5 seconds"))
         |> or_fail_with("Stopping twice should time out")
       }),
     ]),

@@ -17,19 +17,13 @@
 %% requests_received/1 returns the number of HTTP/1.1 requests, and of
 %% `h2_` HTTP/2 requests, that the server on a port read.
 
+-export([listen_tcp/2, listen_tls/4, handle_tls/3, handle_tcp/3]).
 -export([start/1, start_tls/3, stop/1, kill_connections/1, stop_connections/1, flood_sent/1,
          requests_received/1, suspend_connections/1, lose_connections/1]).
 
 start(Scenario) ->
     Parent = self(),
-    Listener = spawn(fun() ->
-        {ok, Socket} = gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true},
-                                          {ip, {127, 0, 0, 1}}]),
-        {ok, Port} = inet:port(Socket),
-        persistent_term:put({edge_server_requests, Port}, counters:new(1, [])),
-        Parent ! {edge_server_port, self(), Port},
-        accept_loop(Socket, Scenario, 1)
-    end),
+    Listener = spawn(?MODULE, listen_tcp, [Parent, Scenario]),
     receive
         {edge_server_port, Listener, Port} -> {Port, Listener}
     end.
@@ -38,28 +32,14 @@ start(Scenario) ->
 %% so the client must negotiate HTTP/2 the way it does with a real server.
 start_tls(Scenario, CertFile, KeyFile) ->
     Parent = self(),
-    Listener = spawn(fun() ->
-        {ok, Socket} = ssl:listen(0, [binary, {active, false}, {reuseaddr, true},
-                                      {ip, {127, 0, 0, 1}},
-                                      {certfile, binary_to_list(CertFile)},
-                                      {keyfile, binary_to_list(KeyFile)},
-                                      {alpn_preferred_protocols, [<<"h2">>]}]),
-        {ok, {_Address, Port}} = ssl:sockname(Socket),
-        Parent ! {edge_server_port, self(), Port},
-        tls_accept_loop(Socket, Scenario, 1)
-    end),
+    Listener = spawn(?MODULE, listen_tls, [Parent, Scenario, CertFile, KeyFile]),
     receive
         {edge_server_port, Listener, Port} -> {Port, Listener}
     end.
 
 tls_accept_loop(Socket, Scenario, Number) ->
     {ok, Transport} = ssl:transport_accept(Socket),
-    Handler = spawn_link(fun() ->
-        receive go -> ok end,
-        {ok, Client} = ssl:handshake(Transport),
-        {ok, <<"h2">>} = ssl:negotiated_protocol(Client),
-        serve_h2_streams(Scenario, {ssl, Client}, Number)
-    end),
+    Handler = spawn_link(?MODULE, handle_tls, [Scenario, Transport, Number]),
     ok = ssl:controlling_process(Transport, Handler),
     Handler ! go,
     tls_accept_loop(Socket, Scenario, Number + 1).
@@ -86,7 +66,7 @@ stop_connections(Port) ->
 %% waits in their mailbox. Returns the number of suspended connections.
 suspend_connections(Port) ->
     Pids = connections(Port),
-    lists:foreach(fun(Pid) -> sys:suspend(Pid) end, Pids),
+    lists:foreach(fun sys:suspend/1, Pids),
     length(Pids).
 
 %% As stop_connections/1, but the connection processes stop with the reason
@@ -106,16 +86,13 @@ end_connections(Port, Reason) ->
             end_connections(Port, Reason);
         Pids ->
             timer:sleep(100),
-            lists:foreach(fun(Pid) -> exit(Pid, Reason) end, Pids),
+            [exit(Pid, Reason) || Pid <- Pids],
             length(Pids)
     end.
 
 accept_loop(Socket, Scenario, Number) ->
     {ok, Client} = gen_tcp:accept(Socket),
-    Handler = spawn_link(fun() ->
-        receive go -> ok end,
-        serve(Scenario, Client, Number)
-    end),
+    Handler = spawn_link(?MODULE, handle_tcp, [Scenario, Client, Number]),
     ok = gen_tcp:controlling_process(Client, Handler),
     Handler ! go,
     accept_loop(Socket, Scenario, Number + 1).
@@ -260,7 +237,7 @@ respond(<<"sixteen_parts">>, Socket) ->
     %% last one ends the response.
     send(Socket, [<<"HTTP/1.1 200 OK\r\n">>,
                   <<"content-length: 16\r\n\r\n">>]),
-    lists:foreach(fun(_Part) -> timer:sleep(20), send(Socket, <<"x">>) end, lists:seq(1, 16));
+    send_parts(Socket, 16);
 respond(<<"error_parts">>, Socket) ->
     send(Socket, [<<"HTTP/1.1 500 Internal Server Error\r\n">>,
                   <<"transfer-encoding: chunked\r\n">>,
@@ -448,10 +425,7 @@ respond_stream(Scenario, Socket, _Number, StreamId)
 respond_stream(<<"h2s_sixteen_parts">>, Socket, _Number, StreamId) ->
     %% 16 DATA frames, 20 ms apart. The last one ends the stream.
     send_to(Socket, ok_headers(StreamId)),
-    lists:foreach(fun(_Part) ->
-        timer:sleep(20),
-        send_to(Socket, cow_http2:data(StreamId, nofin, <<"x">>))
-    end, lists:seq(1, 15)),
+    send_frames(Socket, StreamId, 15),
     timer:sleep(20),
     send_to(Socket, cow_http2:data(StreamId, fin, <<"x">>));
 respond_stream(<<"h2s_early_hints">>, Socket, _Number, StreamId) ->
@@ -466,3 +440,43 @@ respond_stream(_Scenario, Socket, _Number, StreamId) ->
 recv({Module, Socket}, Length) -> Module:recv(Socket, Length).
 
 send_to({Module, Socket}, Data) -> ok = Module:send(Socket, Data).
+
+listen_tcp(Parent, Scenario) ->
+    {ok, Socket} = gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true},
+                                      {ip, {127, 0, 0, 1}}]),
+    {ok, Port} = inet:port(Socket),
+    persistent_term:put({edge_server_requests, Port}, counters:new(1, [])),
+    Parent ! {edge_server_port, self(), Port},
+    accept_loop(Socket, Scenario, 1).
+
+listen_tls(Parent, Scenario, CertFile, KeyFile) ->
+    {ok, Socket} = ssl:listen(0, [binary, {active, false}, {reuseaddr, true},
+                                  {ip, {127, 0, 0, 1}},
+                                  {certfile, binary_to_list(CertFile)},
+                                  {keyfile, binary_to_list(KeyFile)},
+                                  {alpn_preferred_protocols, [<<"h2">>]}]),
+    {ok, {_Address, Port}} = ssl:sockname(Socket),
+    Parent ! {edge_server_port, self(), Port},
+    tls_accept_loop(Socket, Scenario, 1).
+
+handle_tls(Scenario, Transport, Number) ->
+    receive go -> ok end,
+    {ok, Client} = ssl:handshake(Transport),
+    {ok, <<"h2">>} = ssl:negotiated_protocol(Client),
+    serve_h2_streams(Scenario, {ssl, Client}, Number).
+
+handle_tcp(Scenario, Client, Number) ->
+    receive go -> ok end,
+    serve(Scenario, Client, Number).
+
+send_parts(_Socket, 0) -> ok;
+send_parts(Socket, N) ->
+    timer:sleep(20),
+    send(Socket, <<"x">>),
+    send_parts(Socket, N - 1).
+
+send_frames(_Socket, _StreamId, 0) -> ok;
+send_frames(Socket, StreamId, N) ->
+    timer:sleep(20),
+    send_to(Socket, cow_http2:data(StreamId, nofin, <<"x">>)),
+    send_frames(Socket, StreamId, N - 1).

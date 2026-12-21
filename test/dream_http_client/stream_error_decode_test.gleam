@@ -7,15 +7,16 @@
 //// tested.
 
 import dream_http_client/client.{
-  ConnectFailed, HttpFailure, RemoteClosed, RequestError, ResponseError,
-  TransportFailure, on_stream_error, start_stream, stream_failure_to_string,
+  type StreamFailure, ConnectFailed, HttpFailure, RemoteClosed, RequestError,
+  TransportFailure, set_error_handler, start_stream, stream_failure_to_string,
   stream_yielder, timeout,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/mock_server.{closed_port, get}
-import gleam/erlang/process.{new_subject, receive}
+import fixtures/recorded.{get_error_response}
+import gleam/erlang/process.{type Subject, new_subject, receive}
 import gleam/list
 import gleam/result
 import gleam/yielder.{take, to_list}
@@ -29,10 +30,10 @@ pub fn tests() -> TestSuite {
         let request =
           closed_port("/anything")
           |> timeout(10_000)
-          |> on_stream_error(fn(failure) { process.send(errors, failure) })
+          |> set_error_handler(fn(failure) { process.send(errors, failure) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let failure = receive(errors, 10_000)
 
         // Assert
@@ -76,10 +77,10 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/stream/drop")
-          |> on_stream_error(fn(failure) { process.send(errors, failure) })
+          |> set_error_handler(fn(failure) { process.send(errors, failure) })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let failure = receive(errors, 10_000)
 
         // Assert
@@ -112,12 +113,12 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/non-utf8-error")
-          |> on_stream_error(fn(failure) {
+          |> set_error_handler(fn(failure) {
             process.send(errors, stream_failure_to_string(failure))
           })
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let reason = receive(errors, 5000)
 
         // Assert
@@ -149,16 +150,10 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           get("/non-utf8-error")
-          |> on_stream_error(fn(failure) {
-            case failure {
-              HttpFailure(response) ->
-                process.send(errors, #(response.status, response.body))
-              TransportFailure(_error) -> process.send(errors, #(0, <<>>))
-            }
-          })
+          |> set_error_handler(send_stream_failure(_, errors))
 
         // Act
-        let assert Ok(_handle) = start_stream(request)
+        let _handle = start_stream(request)
         let failure = receive(errors, 5000)
 
         // Assert
@@ -176,12 +171,7 @@ pub fn tests() -> TestSuite {
           stream_yielder(request)
           |> yielder.first
           |> result.map(fn(item) {
-            result.map_error(item, fn(failure) {
-              case failure {
-                HttpFailure(response) -> #(response.status, response.body)
-                TransportFailure(_error) -> #(0, <<>>)
-              }
-            })
+            result.map_error(item, get_failure_body)
             |> result.replace(Nil)
           })
 
@@ -198,12 +188,7 @@ pub fn tests() -> TestSuite {
         // Act
         let result =
           client.send(request)
-          |> result.map_error(fn(error) {
-            case error {
-              ResponseError(response) -> Ok(#(response.status, response.body))
-              RequestError(transport) -> Error(transport)
-            }
-          })
+          |> result.map_error(get_error_response)
 
         // Assert
         result
@@ -213,4 +198,22 @@ pub fn tests() -> TestSuite {
       }),
     ]),
   ])
+}
+
+fn send_stream_failure(
+  failure: StreamFailure,
+  errors: Subject(#(Int, BitArray)),
+) -> Nil {
+  case failure {
+    HttpFailure(response) ->
+      process.send(errors, #(response.status, response.body))
+    TransportFailure(_error) -> process.send(errors, #(0, <<>>))
+  }
+}
+
+fn get_failure_body(failure: StreamFailure) -> #(Int, BitArray) {
+  case failure {
+    HttpFailure(response) -> #(response.status, response.body)
+    TransportFailure(_error) -> #(0, <<>>)
+  }
 }

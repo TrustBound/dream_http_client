@@ -54,7 +54,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok(Nil))
+        |> be_equal(Nil)
         |> or_fail_with("stream_and_print should complete")
       }),
       it("Message streaming: download_body returns the whole body", fn() {

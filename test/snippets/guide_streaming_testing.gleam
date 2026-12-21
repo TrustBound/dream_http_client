@@ -6,7 +6,7 @@
 import dream_http_client/client.{
   host, path, port, recorder as with_recorder, scheme,
 }
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder.{Playback, directory, mode, start}
 import dream_http_client/recording.{
   Chunk, RecordedRequest, Recording, StreamingResponse,
@@ -68,8 +68,13 @@ pub fn tests() -> TestSuite {
             Chunk(data: <<"age\":\"second\"}\n">>, delay_ms: 0),
           ]),
         )
-      let key =
-        request_key(method: True, url: True, headers: False, body: False)
+      let key = get_request_key(
+        _,
+        method: True,
+        url: True,
+        headers: False,
+        body: False,
+      )
       let assert Ok(Nil) =
         save_recording_immediately(
           recordings,

@@ -3,7 +3,7 @@
 //// these tests run with the lifecycle suites, one test at a time, and each
 //// one puts the default configuration back.
 
-import dream_http_client/client.{configure_transport, transport_config}
+import dream_http_client/client.{apply_transport_config, transport_config}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
@@ -18,7 +18,7 @@ pub fn tests() -> TestSuite {
     it("keep_idle_connections applies the config", fn() {
       // Act
       let value = keep_idle_connections()
-      configure_transport(transport_config())
+      apply_transport_config(transport_config())
 
       // Assert
       value
@@ -29,7 +29,7 @@ pub fn tests() -> TestSuite {
     it("info_lines applies the config", fn() {
       // Act
       let value = info_lines()
-      configure_transport(transport_config())
+      apply_transport_config(transport_config())
 
       // Assert
       value
@@ -40,7 +40,7 @@ pub fn tests() -> TestSuite {
     it("allow_more_connections applies the config", fn() {
       // Act
       let value = allow_more_connections()
-      configure_transport(transport_config())
+      apply_transport_config(transport_config())
 
       // Assert
       value
@@ -51,7 +51,7 @@ pub fn tests() -> TestSuite {
     it("configure_pool applies the config", fn() {
       // Act
       let value = configure_pool()
-      configure_transport(transport_config())
+      apply_transport_config(transport_config())
 
       // Assert
       value
@@ -62,7 +62,7 @@ pub fn tests() -> TestSuite {
     it("Transport settings: configure_high_concurrency returns Nil", fn() {
       // Act
       let value = configure_high_concurrency()
-      configure_transport(transport_config())
+      apply_transport_config(transport_config())
 
       // Assert
       value
@@ -75,7 +75,7 @@ pub fn tests() -> TestSuite {
       let config = transport_config()
 
       // Act
-      let result = configure_transport(config)
+      let result = apply_transport_config(config)
 
       // Assert
       result

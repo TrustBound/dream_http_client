@@ -1,2 +1,2 @@
-request_key(method: True, url: True, headers: False, body: False)   -> "POSThttp://localhost:9876/search"
-request_key(method: True, url: True, headers: False, body: True)    -> "POSThttp://localhost:9876/searchmilk"
+get_request_key(request, method: True, url: True, headers: False, body: False)   -> "POSThttp://localhost:9876/search"
+get_request_key(request, method: True, url: True, headers: False, body: True)    -> "POSThttp://localhost:9876/searchmilk"

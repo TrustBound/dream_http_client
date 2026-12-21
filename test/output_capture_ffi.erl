@@ -6,7 +6,7 @@
 %% leader, so its output is kept too.
 capture(Fun) ->
     Previous = group_leader(),
-    Collector = spawn(fun() -> collect([]) end),
+    Collector = spawn(fun start_collector/0),
     group_leader(Collector, self()),
     Value = try Fun() after group_leader(Previous, self()) end,
     Reference = erlang:monitor(process, Collector),
@@ -35,3 +35,5 @@ io_request({put_chars, Chars}, Parts) ->
     io_request({put_chars, latin1, Chars}, Parts);
 io_request(_Request, Parts) ->
     {{error, request}, Parts}.
+
+start_collector() -> collect([]).

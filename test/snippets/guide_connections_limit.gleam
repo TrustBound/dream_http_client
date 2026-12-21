@@ -3,11 +3,11 @@
 //// Limits how many connections the client opens to each host.
 
 import dream_http_client/client.{
-  configure_transport, max_connections, transport_config,
+  apply_transport_config, set_max_connections, transport_config,
 }
 
 pub fn limit_connections(limit: Int) -> Nil {
   transport_config()
-  |> max_connections(limit)
-  |> configure_transport()
+  |> set_max_connections(limit)
+  |> apply_transport_config()
 }

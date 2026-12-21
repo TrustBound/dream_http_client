@@ -1,15 +1,15 @@
 import dream_http_client/client.{
-  LogDebug, LogError, LogInfo, LogNone, LogWarning, closing_timeout,
-  default_certificate_authority_file, default_connect_timeout,
-  domain_lookup_timeout, get_closing_timeout,
+  LogDebug, LogError, LogInfo, LogNone, LogWarning, get_closing_timeout,
   get_default_certificate_authority_file, get_default_connect_timeout,
   get_domain_lookup_timeout, get_idle_timeout,
   get_initial_connection_window_size, get_initial_stream_window_size,
   get_keepalive, get_keepalive_tolerance, get_log_level,
   get_max_concurrent_streams, get_max_connections, get_tls_handshake_timeout,
-  idle_timeout, initial_connection_window_size, initial_stream_window_size,
-  keepalive, keepalive_tolerance, log_level, max_concurrent_streams,
-  max_connections, tls_handshake_timeout, transport_config,
+  keepalive, set_closing_timeout, set_default_certificate_authority_file,
+  set_default_connect_timeout, set_domain_lookup_timeout, set_idle_timeout,
+  set_initial_connection_window_size, set_initial_stream_window_size,
+  set_keepalive_tolerance, set_log_level, set_max_concurrent_streams,
+  set_max_connections, set_tls_handshake_timeout, transport_config,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -200,7 +200,7 @@ pub fn tests() -> TestSuite {
         let config = transport_config()
 
         // Act
-        let value = max_connections(config, 200) |> get_max_connections
+        let value = set_max_connections(config, 200) |> get_max_connections
 
         // Assert
         value
@@ -213,7 +213,7 @@ pub fn tests() -> TestSuite {
         let config = transport_config()
 
         // Act
-        let value = idle_timeout(config, 120_000) |> get_idle_timeout
+        let value = set_idle_timeout(config, 120_000) |> get_idle_timeout
 
         // Assert
         value
@@ -227,7 +227,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          default_connect_timeout(config, 30_000)
+          set_default_connect_timeout(config, 30_000)
           |> get_default_connect_timeout
 
         // Assert
@@ -242,7 +242,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          domain_lookup_timeout(config, 10_000)
+          set_domain_lookup_timeout(config, 10_000)
           |> get_domain_lookup_timeout
 
         // Assert
@@ -257,7 +257,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          tls_handshake_timeout(config, 20_000)
+          set_tls_handshake_timeout(config, 20_000)
           |> get_tls_handshake_timeout
 
         // Assert
@@ -285,7 +285,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          keepalive_tolerance(config, 5)
+          set_keepalive_tolerance(config, 5)
           |> get_keepalive_tolerance
 
         // Assert
@@ -300,7 +300,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          max_concurrent_streams(config, 500)
+          set_max_concurrent_streams(config, 500)
           |> get_max_concurrent_streams
 
         // Assert
@@ -315,7 +315,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          initial_connection_window_size(config, 131_070)
+          set_initial_connection_window_size(config, 131_070)
           |> get_initial_connection_window_size
 
         // Assert
@@ -330,7 +330,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          initial_stream_window_size(config, 131_070)
+          set_initial_stream_window_size(config, 131_070)
           |> get_initial_stream_window_size
 
         // Assert
@@ -344,7 +344,7 @@ pub fn tests() -> TestSuite {
         let config = transport_config()
 
         // Act
-        let value = closing_timeout(config, 30_000) |> get_closing_timeout
+        let value = set_closing_timeout(config, 30_000) |> get_closing_timeout
 
         // Assert
         value
@@ -357,7 +357,7 @@ pub fn tests() -> TestSuite {
         let config = transport_config()
 
         // Act
-        let value = log_level(config, LogWarning) |> get_log_level
+        let value = set_log_level(config, LogWarning) |> get_log_level
 
         // Assert
         value
@@ -373,7 +373,7 @@ pub fn tests() -> TestSuite {
 
           // Act
           let value =
-            default_certificate_authority_file(config, "/etc/ssl/ca.pem")
+            set_default_certificate_authority_file(config, "/etc/ssl/ca.pem")
             |> get_default_certificate_authority_file
 
           // Assert
@@ -390,7 +390,7 @@ pub fn tests() -> TestSuite {
         let config = transport_config()
 
         // Act
-        let value = max_connections(config, 1) |> get_max_connections
+        let value = set_max_connections(config, 1) |> get_max_connections
 
         // Assert
         value
@@ -404,7 +404,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          keepalive_tolerance(config, 0)
+          set_keepalive_tolerance(config, 0)
           |> get_keepalive_tolerance
 
         // Assert
@@ -419,7 +419,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          max_concurrent_streams(config, 1)
+          set_max_concurrent_streams(config, 1)
           |> get_max_concurrent_streams
 
         // Assert
@@ -433,7 +433,7 @@ pub fn tests() -> TestSuite {
         let config = transport_config()
 
         // Act
-        let value = log_level(config, LogDebug) |> get_log_level
+        let value = set_log_level(config, LogDebug) |> get_log_level
 
         // Assert
         value
@@ -446,7 +446,7 @@ pub fn tests() -> TestSuite {
         let config = transport_config()
 
         // Act
-        let value = log_level(config, LogInfo) |> get_log_level
+        let value = set_log_level(config, LogInfo) |> get_log_level
 
         // Assert
         value
@@ -459,7 +459,7 @@ pub fn tests() -> TestSuite {
         let config = transport_config()
 
         // Act
-        let value = log_level(config, LogError) |> get_log_level
+        let value = set_log_level(config, LogError) |> get_log_level
 
         // Assert
         value
@@ -472,7 +472,7 @@ pub fn tests() -> TestSuite {
         let config = transport_config()
 
         // Act
-        let value = log_level(config, LogNone) |> get_log_level
+        let value = set_log_level(config, LogNone) |> get_log_level
 
         // Assert
         value
@@ -486,19 +486,19 @@ pub fn tests() -> TestSuite {
         // Arrange
         let config =
           transport_config()
-          |> max_connections(200)
-          |> idle_timeout(120_000)
-          |> default_connect_timeout(30_000)
-          |> domain_lookup_timeout(10_000)
-          |> tls_handshake_timeout(20_000)
+          |> set_max_connections(200)
+          |> set_idle_timeout(120_000)
+          |> set_default_connect_timeout(30_000)
+          |> set_domain_lookup_timeout(10_000)
+          |> set_tls_handshake_timeout(20_000)
           |> keepalive(60_000)
-          |> keepalive_tolerance(5)
-          |> max_concurrent_streams(500)
-          |> initial_connection_window_size(131_070)
-          |> initial_stream_window_size(131_070)
-          |> closing_timeout(30_000)
-          |> log_level(LogWarning)
-          |> default_certificate_authority_file("/etc/ssl/ca.pem")
+          |> set_keepalive_tolerance(5)
+          |> set_max_concurrent_streams(500)
+          |> set_initial_connection_window_size(131_070)
+          |> set_initial_stream_window_size(131_070)
+          |> set_closing_timeout(30_000)
+          |> set_log_level(LogWarning)
+          |> set_default_certificate_authority_file("/etc/ssl/ca.pem")
 
         // Act
         let values = [

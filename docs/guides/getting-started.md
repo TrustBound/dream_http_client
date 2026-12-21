@@ -53,42 +53,56 @@ All four take the same request, so everything in this guide about building a req
 
 Here's a complete program. It builds a request for `http://localhost:9876/text`, sends it, and prints what came back:
 
-### Send a request and print the answer <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_getting_started_first_request.gleam#L5-L32"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Send a request and print the answer <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_getting_started_first_request.gleam#L5-L46"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type HttpResponse, host, path, port, scheme, send,
+  type BodyError, type ClientRequest, type HttpResponse, RequestError,
+  ResponseError, host, new, parse_body_text, path, port, scheme, send,
+  transport_error_to_string,
 }
-import gleam/http
-import gleam/int
-import gleam/io
-import gleam/result
-import gleam/string
+import gleam/http.{Http}
+import gleam/int.{to_string}
+import gleam/io.{println}
+import gleam/string.{inspect}
 
 pub fn main() -> Nil {
   let request =
-    client.new()
-    |> scheme(http.Http)
+    new()
+    |> scheme(Http)
     |> host("localhost")
     |> port(9876)
     |> path("/text")
 
-  case send(request) {
-    Ok(response) -> print_response(response)
-    Error(error) -> io.println("The request failed: " <> string.inspect(error))
-  }
+  print_outcome(request)
 }
 
 fn print_response(response: HttpResponse) -> Nil {
-  let text = client.body_text(response) |> result.unwrap("<not text>")
-  io.println("Status: " <> int.to_string(response.status))
-  io.println("Body: " <> text)
+  let text = describe_body(parse_body_text(response))
+  println("Status: " <> to_string(response.status))
+  println("Body: " <> text)
+}
+
+fn describe_body(body: Result(String, BodyError)) -> String {
+  case body {
+    Ok(text) -> text
+    Error(reason) -> "<not text: " <> inspect(reason) <> ">"
+  }
+}
+
+fn print_outcome(request: ClientRequest) -> Nil {
+  case send(request) {
+    Ok(response) -> print_response(response)
+    Error(ResponseError(response)) -> print_response(response)
+    Error(RequestError(error)) ->
+      println("The request failed: " <> transport_error_to_string(error))
+  }
 }
 ```
 
 Run it with `gleam run`, and it prints:
 
-### What main prints <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_getting_started_step_1.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### What main prints <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_getting_started_step_1.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 Status: 200
@@ -101,7 +115,7 @@ Here's what happens:
 - `scheme(http.Http)` matters here, because the mock server speaks plain HTTP. Leave it out and the client tries HTTPS.
 - `port(9876)` is needed because the server isn't on the default port. Without it, the client uses 80 for HTTP and 443 for HTTPS.
 - `send()` blocks until the whole response has arrived. It returns `Ok(response)` for a status below 400. A status of 400 or more comes back as `Error(ResponseError(response))`, and a request that got no answer at all comes back as `Error(RequestError(error))`.
-- `response.body` is a `BitArray`: the exact bytes the server sent. `client.body_text(response)` gives you a `String` when those bytes are valid UTF-8, and `Error(Nil)` when they aren't.
+- `response.body` is a `BitArray`: the exact bytes the server sent. `client.parse_body_text(response)` gives you a `String` when those bytes are valid UTF-8, and `Error(InvalidUtf8)` when they aren't.
 
 ## Step 2: Wrap the API in a module of your own
 
@@ -109,18 +123,18 @@ Printing a body is fine for a first try. In a real program you don't want HTTP d
 
 Here's that module. It knows where the API lives, sends the request, and decodes the JSON into a `Greeting`:
 
-### Fetch a greeting and decode its JSON <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_getting_started_api_client.gleam#L6-L61"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Fetch a greeting and decode its JSON <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_getting_started_api_client.gleam#L6-L71"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type ClientRequest, type TransportError, RequestError, ResponseError, path,
-  send,
+  type ClientRequest, type SendError, type TransportError, RequestError,
+  ResponseError, host, new, path, port, scheme, send, transport_error_to_string,
 }
-import gleam/dynamic/decode
-import gleam/http
-import gleam/int
-import gleam/json
-import gleam/result
+import gleam/dynamic/decode.{type Decoder, bool, field, string}
+import gleam/http.{Http}
+import gleam/int.{to_string}
+import gleam/json.{type DecodeError, parse_bits}
+import gleam/result.{map_error, try}
 
 pub type Greeting {
   Greeting(message: String, success: Bool)
@@ -133,46 +147,56 @@ pub type ApiError {
   /// The server answered with a status of 400 or more.
   BadStatus(status: Int)
   /// The server answered 2xx, but the body is not the JSON we expect.
-  BadBody(error: json.DecodeError)
+  BadBody(error: DecodeError)
 }
 
 /// The base request of the API: its scheme, host and port. Every endpoint
 /// function starts from it, so one place says where the API lives.
 pub fn local_api() -> ClientRequest {
-  client.new()
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
-  |> client.port(9876)
+  new()
+  |> scheme(Http)
+  |> host("localhost")
+  |> port(9876)
 }
 
 pub fn fetch_greeting(api: ClientRequest) -> Result(Greeting, ApiError) {
-  use response <- result.try(
+  use response <- try(
     api
     |> path("/json")
     |> send()
-    |> result.map_error(to_api_error),
+    |> map_error(to_api_error),
   )
-  json.parse_bits(response.body, greeting_decoder())
-  |> result.map_error(BadBody)
+  parse_bits(response.body, greeting_decoder())
+  |> map_error(BadBody)
 }
 
-fn to_api_error(error: client.SendError) -> ApiError {
+/// A message about the error, for a log or for the person who waits.
+pub fn describe_api_error(error: ApiError) -> String {
+  case error {
+    Unreachable(error: transport_error) ->
+      "Cannot reach the API: " <> transport_error_to_string(transport_error)
+    BadStatus(status: status) -> "The API answered " <> to_string(status)
+    BadBody(error: _) -> "The API sent a body that is not a greeting"
+  }
+}
+
+fn to_api_error(error: SendError) -> ApiError {
   case error {
     ResponseError(response: response) -> BadStatus(status: response.status)
     RequestError(error: transport_error) -> Unreachable(error: transport_error)
   }
 }
 
-fn greeting_decoder() -> decode.Decoder(Greeting) {
-  use message <- decode.field("message", decode.string)
-  use success <- decode.field("success", decode.bool)
+fn greeting_decoder() -> Decoder(Greeting) {
+  use message <- field("message", string)
+  use success <- field("success", bool)
   decode.success(Greeting(message: message, success: success))
 }
 ```
 
 `fetch_greeting(local_api())` returns:
 
-### The greeting <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_getting_started_step_2.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The greeting <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_getting_started_step_2.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 Ok(Greeting("Hello, World!", True))
@@ -188,7 +212,7 @@ A few choices in this module are worth copying:
 
 Each case of `ApiError` asks for a different reaction from your program, so it pays to keep them apart. Here's what `fetch_greeting` returns in each situation:
 
-### What fetch_greeting returns in each case <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_getting_started_step_3.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### What fetch_greeting returns in each case <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_getting_started_step_3.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 the API answers its greeting       -> Ok(Greeting("Hello, World!", True))
@@ -203,16 +227,14 @@ the API answers <html></html>      -> Error(BadBody(UnexpectedByte("0x3C")))
 
 To show an error to a person or write it to a log, add one function to the module that turns it into a message:
 
-### Describe an API error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_getting_started_api_client.gleam#L63-L72"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Describe an API error <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_getting_started_api_client.gleam#L51-L58"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// A message about the error, for a log or for the person who waits.
 pub fn describe_api_error(error: ApiError) -> String {
   case error {
     Unreachable(error: transport_error) ->
-      "Cannot reach the API: "
-      <> client.transport_error_to_string(transport_error)
-    BadStatus(status: status) -> "The API answered " <> int.to_string(status)
+      "Cannot reach the API: " <> transport_error_to_string(transport_error)
+    BadStatus(status: status) -> "The API answered " <> to_string(status)
     BadBody(error: _) -> "The API sent a body that is not a greeting"
   }
 }
@@ -226,18 +248,18 @@ One thing the client does for you: when a connection closes before the server an
 
 Your `main`, or a request handler, or an actor, now calls one function and handles one error type:
 
-### Print the greeting or the error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_getting_started_main.gleam#L5-L15"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Print the greeting or the error <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_getting_started_main.gleam#L5-L15"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import gleam/io
+import gleam/io.{println, println_error}
 import snippets/guide_getting_started_api_client.{
   describe_api_error, fetch_greeting, local_api,
 }
 
 pub fn main() -> Nil {
   case fetch_greeting(local_api()) {
-    Ok(greeting) -> io.println(greeting.message)
-    Error(error) -> io.println_error(describe_api_error(error))
+    Ok(greeting) -> println(greeting.message)
+    Error(error) -> println_error(describe_api_error(error))
   }
 }
 ```
@@ -255,7 +277,7 @@ Because `fetch_greeting` takes the base request as a parameter, you can point it
 
 Add the test dependencies first, under `[dev-dependencies]` in your `gleam.toml`. These are the lines of this package's own `gleam.toml`:
 
-### The test dependencies <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/gleam.toml#L42-L43"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The test dependencies <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/gleam.toml#L42-L43"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```toml
 dream_mock_server = ">= 2.0.0 and < 3.0.0"
@@ -264,16 +286,16 @@ dream_test = ">= 3.0.0 and < 4.0.0"
 
 Here's a test module for `fetch_greeting` with one test for the greeting and one for each failure that a server can cause. It uses [dream_test](https://hexdocs.pm/dream_test):
 
-### Test fetch_greeting against mock servers <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_getting_started_testing.gleam#L6-L65"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Test fetch_greeting against mock servers <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_getting_started_testing.gleam#L6-L65"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{port}
 import dream_mock_server/config.{Exact, MockRoute}
-import dream_mock_server/server
+import dream_mock_server/server.{start, start_with_config, stop}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/json
+import gleam/json.{UnexpectedByte}
 import gleam/option.{None}
 import snippets/guide_getting_started_api_client.{
   BadBody, BadStatus, Greeting, fetch_greeting, local_api,
@@ -283,11 +305,11 @@ pub fn tests() -> TestSuite {
   describe("fetch_greeting", [
     it("decodes the greeting of the API", fn() {
       // Arrange
-      let assert Ok(mock) = server.start(19_971)
+      let assert Ok(mock) = start(19_971)
 
       // Act
       let greeting = fetch_greeting(local_api() |> port(19_971))
-      server.stop(mock)
+      stop(mock)
 
       // Assert
       greeting
@@ -298,11 +320,11 @@ pub fn tests() -> TestSuite {
     it("reports the status of an API that is down", fn() {
       // Arrange
       let routes = [MockRoute("/json", Exact, None, 503, "Down for repairs")]
-      let assert Ok(mock) = server.start_with_config(19_972, routes)
+      let assert Ok(mock) = start_with_config(19_972, routes)
 
       // Act
       let greeting = fetch_greeting(local_api() |> port(19_972))
-      server.stop(mock)
+      stop(mock)
 
       // Assert
       greeting
@@ -313,16 +335,16 @@ pub fn tests() -> TestSuite {
     it("reports a body that is not JSON", fn() {
       // Arrange
       let routes = [MockRoute("/json", Exact, None, 200, "<html></html>")]
-      let assert Ok(mock) = server.start_with_config(19_973, routes)
+      let assert Ok(mock) = start_with_config(19_973, routes)
 
       // Act
       let greeting = fetch_greeting(local_api() |> port(19_973))
-      server.stop(mock)
+      stop(mock)
 
       // Assert
       greeting
       |> should
-      |> be_equal(Error(BadBody(error: json.UnexpectedByte("0x3C"))))
+      |> be_equal(Error(BadBody(error: UnexpectedByte("0x3C"))))
       |> or_fail_with("Expected BadBody for an HTML body")
     }),
   ])

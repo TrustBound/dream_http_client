@@ -32,8 +32,8 @@ One request builder, and the mode that fits the response. [Read more](https://gi
 | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | ⏳ **Blocking**          | `send` returns the whole response, or a typed error                                                          |
 | 🌊 **Yielder streaming** | `stream_yielder` reads a long or endless response chunk by chunk                                             |
-| 🔔 **Callbacks**         | `start_stream` runs `on_stream_start`, `on_stream_chunk`, `on_stream_end` and `on_stream_error` in a process |
-| 📬 **Actor messages**    | `stream_to` delivers a stream as typed messages to an OTP actor, with many streams in one actor              |
+| 🔔 **Callbacks**         | `start_stream` runs `set_start_handler`, `set_chunk_handler`, `set_end_handler` and `set_error_handler` in a process |
+| 📬 **Actor messages**    | `start_inbox_stream` delivers a stream as typed messages to an OTP actor, with many streams in one actor              |
 
 ### Tests without the network
 
@@ -63,41 +63,55 @@ Every failure is a value, and every request can be stopped. [Read more](https://
 | ---------------------------- | ------------------------------------------------------------------------- |
 | 🧾 **Typed errors**          | `SendError`, `TransportError` and `StreamFailure` tell each failure apart |
 | 🧩 **Shared errors**        | `client.transport_error_to_error` maps a `TransportError` to `dream_errors.Error`, the error type of the Dream packages |
-| ⏱️ **Timeouts and redirects** | Set the timeout, the connect timeout and `auto_redirect` for each request |
-| ✋ **Cancel a stream**       | `cancel_stream` stops an in-flight request cleanly                        |
+| ⏱️ **Timeouts and redirects** | Set the timeout, the connect timeout and `set_auto_redirect` for each request |
+| ✋ **Cancel a stream**       | `stop_stream` stops an in-flight request cleanly                        |
 
 ## A Quick Example
 
-### Send a request and print the answer <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_getting_started_first_request.gleam#L5-L32"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/docs/guides/getting-started.md#send-a-request-and-print-the-answer-"><img align="right" alt="Guide: Getting started" title="Guide: Getting started" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
+### Send a request and print the answer <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_getting_started_first_request.gleam#L5-L46"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/docs/guides/getting-started.md#send-a-request-and-print-the-answer-"><img align="right" alt="Guide: Getting started" title="Guide: Getting started" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type HttpResponse, host, path, port, scheme, send,
+  type BodyError, type ClientRequest, type HttpResponse, RequestError,
+  ResponseError, host, new, parse_body_text, path, port, scheme, send,
+  transport_error_to_string,
 }
-import gleam/http
-import gleam/int
-import gleam/io
-import gleam/result
-import gleam/string
+import gleam/http.{Http}
+import gleam/int.{to_string}
+import gleam/io.{println}
+import gleam/string.{inspect}
 
 pub fn main() -> Nil {
   let request =
-    client.new()
-    |> scheme(http.Http)
+    new()
+    |> scheme(Http)
     |> host("localhost")
     |> port(9876)
     |> path("/text")
 
-  case send(request) {
-    Ok(response) -> print_response(response)
-    Error(error) -> io.println("The request failed: " <> string.inspect(error))
-  }
+  print_outcome(request)
 }
 
 fn print_response(response: HttpResponse) -> Nil {
-  let text = client.body_text(response) |> result.unwrap("<not text>")
-  io.println("Status: " <> int.to_string(response.status))
-  io.println("Body: " <> text)
+  let text = describe_body(parse_body_text(response))
+  println("Status: " <> to_string(response.status))
+  println("Body: " <> text)
+}
+
+fn describe_body(body: Result(String, BodyError)) -> String {
+  case body {
+    Ok(text) -> text
+    Error(reason) -> "<not text: " <> inspect(reason) <> ">"
+  }
+}
+
+fn print_outcome(request: ClientRequest) -> Nil {
+  case send(request) {
+    Ok(response) -> print_response(response)
+    Error(ResponseError(response)) -> print_response(response)
+    Error(RequestError(error)) ->
+      println("The request failed: " <> transport_error_to_string(error))
+  }
 }
 ```
 

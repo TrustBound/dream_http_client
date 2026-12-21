@@ -21,6 +21,14 @@ Recording fixtures are now written atomically:
 
 This prevents consumers from reading partially-written recordings during capture.
 
+## What's New
+
+The recorder replaces a file only after the new contents are ready.
+
+## Testing
+
+The storage tests cover atomic writes and cleanup of temporary files.
+
 ## Upgrading
 
 Update your dependency:
@@ -29,3 +37,11 @@ Update your dependency:
 [dependencies]
 dream_http_client = ">= 4.1.0 and < 5.0.0"
 ```
+
+## Documentation
+
+[API documentation for 4.1.0](https://hexdocs.pm/dream_http_client/4.1.0/)
+
+## Community
+
+[Report a reproducible issue](https://github.com/TrustBound/dream_http_client/issues) with the client and OTP versions.

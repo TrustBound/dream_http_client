@@ -3,13 +3,15 @@
 //// recording, with no wait and no call to `recorder.stop`.
 
 import dream_http_client/client.{
-  type ClientRequest, type SendError, RequestError, TransportFailure, Unexpected,
-  on_stream_error, start_stream, stream_yielder,
+  type ClientRequest, type SendError, RecordingFailed, RequestError,
+  TransportFailure, set_error_handler, start_stream, stream_yielder,
 }
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder.{
-  type Mode, type Recorder, Playback, Record, directory, key, mode, new, start,
+  type Mode, type Recorder, type RecorderError, Playback, Record, SaveFailed,
+  directory, format_recorder_error, key, mode, new, start,
 }
+import dream_http_client/storage.{DirectoryCreateFailed}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -22,7 +24,7 @@ import gleam/list.{last, try_map}
 import gleam/result.{map, map_error, try}
 import gleam/string.{inspect}
 import gleam/yielder.{to_list}
-import simplifile.{create_directory_all, write}
+import simplifile.{Enotdir, create_directory_all, write}
 
 pub fn tests() -> TestSuite {
   describe("dream_http_client/recording on disk", [
@@ -70,7 +72,7 @@ pub fn tests() -> TestSuite {
         value
         |> should
         |> be_equal(
-          Error(RequestError(Unexpected(raw: write_error("on_disk_send")))),
+          Error(RequestError(RecordingFailed(write_error("on_disk_send")))),
         )
         |> or_fail_with("send gives the write error, not the response")
       }),
@@ -90,7 +92,7 @@ pub fn tests() -> TestSuite {
         |> be_equal(
           Ok(
             Error(
-              TransportFailure(Unexpected(raw: write_error("on_disk_yielder"))),
+              TransportFailure(RecordingFailed(write_error("on_disk_yielder"))),
             ),
           ),
         )
@@ -101,22 +103,19 @@ pub fn tests() -> TestSuite {
         let errors = new_subject()
         let request =
           unwritable_request("on_disk_start_stream")
-          |> on_stream_error(fn(failure) { process.send(errors, failure) })
+          |> set_error_handler(fn(failure) { process.send(errors, failure) })
 
         // Act
-        let value =
-          start_stream(request)
-          |> map(fn(_handle) { receive(errors, 5000) })
+        let _handle = start_stream(request)
+        let value = receive(errors, 5000)
 
         // Assert
         value
         |> should
         |> be_equal(
           Ok(
-            Ok(
-              TransportFailure(
-                Unexpected(raw: write_error("on_disk_start_stream")),
-              ),
+            TransportFailure(
+              RecordingFailed(write_error("on_disk_start_stream")),
             ),
           ),
         )
@@ -141,10 +140,8 @@ fn unwritable_request(label: String) -> ClientRequest {
   |> client.recorder(recorder_instance)
 }
 
-fn write_error(label: String) -> String {
-  "Failed to save recording: Failed to create directory "
-  <> path(label)
-  <> "/recordings: Enotdir"
+fn write_error(label: String) -> RecorderError {
+  SaveFailed(DirectoryCreateFailed(path(label) <> "/recordings", Enotdir))
 }
 
 /// Records two POSTs, then at once plays them back from a new playback
@@ -153,12 +150,16 @@ fn record_and_play(attempt: Int) -> Result(List(Int), String) {
   let mocks_directory = path("recording_on_disk_" <> to_string(attempt))
   let recorded =
     start_recorder(mocks_directory, Record)
+    |> map_error(format_recorder_error)
     |> try(fn(recording_recorder) {
       send_both(recording_recorder)
       |> map_error(inspect)
     })
   recorded
-  |> try(fn(_recorded_statuses) { start_recorder(mocks_directory, Playback) })
+  |> try(fn(_recorded_statuses) {
+    start_recorder(mocks_directory, Playback)
+    |> map_error(format_recorder_error)
+  })
   |> try(fn(playback_recorder) {
     send_both(playback_recorder)
     |> map_error(inspect)
@@ -168,11 +169,11 @@ fn record_and_play(attempt: Int) -> Result(List(Int), String) {
 fn start_recorder(
   mocks_directory: String,
   recorder_mode: Mode,
-) -> Result(Recorder, String) {
+) -> Result(Recorder, RecorderError) {
   new()
   |> directory(mocks_directory)
   |> mode(recorder_mode)
-  |> key(request_key(method: True, url: True, headers: False, body: True))
+  |> key(get_request_key(_, method: True, url: True, headers: False, body: True))
   |> start()
 }
 

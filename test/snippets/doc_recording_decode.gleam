@@ -1,4 +1,4 @@
-import dream_http_client/recording.{decode_recording_file}
+import dream_http_client/recording.{format_json_error, parse_recording_file}
 import gleam/int.{to_string}
 import gleam/list.{length}
 import gleam/result.{map_error, try}
@@ -10,9 +10,9 @@ pub fn count_entries(path: String) -> Result(String, String) {
   use json_content <- try(read(path) |> map_error(inspect))
 
   // Decode it to a RecordingFile (each file holds one entry)
-  case decode_recording_file(json_content) {
+  case parse_recording_file(json_content) {
     Ok(file) ->
       Ok("Loaded " <> to_string(length(file.entries)) <> " recording(s)")
-    Error(reason) -> Error("Failed to decode: " <> reason)
+    Error(reason) -> Error("Failed to decode: " <> format_json_error(reason))
   }
 }

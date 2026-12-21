@@ -5,7 +5,8 @@
 
 import dream_http_client/client.{
   type ClientRequest, type RequestId, type StreamMessage, Chunk, StreamEnd,
-  StreamError, StreamStart, cancel_stream, stream_failure_to_string, stream_to,
+  StreamError, StreamStart, start_inbox_stream, stop_stream,
+  stream_failure_to_string,
 }
 import gleam/bit_array.{byte_size}
 import gleam/erlang/process.{
@@ -60,7 +61,7 @@ fn initialise(
 ) -> Result(Initialised(State, Message, Subject(Message)), String) {
   let inbox = new_subject()
   // The actor calls stream_to, so the actor owns the stream
-  use request_id <- map(stream_to(request, inbox))
+  let request_id = start_inbox_stream(request, inbox)
   let selector =
     new_selector()
     |> select(self)
@@ -69,22 +70,15 @@ fn initialise(
   initialised(State(request_id: request_id, progress: progress))
   |> selecting(selector)
   |> returning(self)
+  |> Ok
 }
 
 fn handle_message(state: State, message: Message) -> Next(State, Message) {
   case message {
     FromStream(message: stream_message) ->
       continue(State(..state, progress: update(state.progress, stream_message)))
-    GetProgress(reply_to: reply_to) -> {
-      send(reply_to, state.progress)
-      continue(state)
-    }
-    Cancel -> {
-      cancel_stream(state.request_id)
-      let progress =
-        Progress(..state.progress, finished: True, failure: Some("Cancelled"))
-      continue(State(..state, progress: progress))
-    }
+    GetProgress(reply_to: reply_to) -> send_progress(state, reply_to)
+    Cancel -> stop_download(state)
   }
 }
 
@@ -105,4 +99,19 @@ fn update(progress: Progress, message: StreamMessage) -> Progress {
         failure: Some(stream_failure_to_string(failure)),
       )
   }
+}
+
+fn send_progress(
+  state: State,
+  reply_to: Subject(Progress),
+) -> Next(State, Message) {
+  send(reply_to, state.progress)
+  continue(state)
+}
+
+fn stop_download(state: State) -> Next(State, Message) {
+  stop_stream(state.request_id)
+  let progress =
+    Progress(..state.progress, finished: True, failure: Some("Cancelled"))
+  continue(State(..state, progress: progress))
 }

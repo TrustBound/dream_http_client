@@ -4,8 +4,8 @@
 //// the request.
 
 import dream_http_client/client.{
-  type HttpResponse, type SendError, RequestError, ResponseError, body_text,
-  transport_error_to_string,
+  type HttpResponse, type SendError, RequestError, ResponseError,
+  parse_body_text, transport_error_to_string,
 }
 import gleam/int.{to_string}
 import gleam/list.{find}
@@ -29,7 +29,7 @@ pub fn explain(result: Result(HttpResponse, SendError)) -> String {
       "Refused with "
       <> to_string(response.status)
       <> ": "
-      <> result.unwrap(body_text(response), "<not text>")
+      <> result.unwrap(parse_body_text(response), "<not text>")
     Error(RequestError(error: error)) ->
       "No answer: " <> transport_error_to_string(error)
   }

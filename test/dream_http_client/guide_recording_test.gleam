@@ -9,11 +9,11 @@ import dream_http_client/client.{
   type ClientRequest, RequestError, host, new, query, scheme, send,
   transport_error_to_string,
 }
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder
 import dream_http_client/recording.{
-  BlockingResponse, RecordedRequest, Recording, decode_recording_file,
-  encode_recording_file,
+  BlockingResponse, RecordedRequest, Recording, encode_recording_file,
+  parse_recording_file,
 }
 import dream_http_client/storage.{save_recordings}
 import dream_mock_server/server.{start, stop}
@@ -275,7 +275,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let encoded =
-          decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) { to_string(encode_recording_file(file)) })
 
         // Assert
@@ -292,8 +292,13 @@ pub fn tests() -> TestSuite {
             ..hand_recording(),
             request: RecordedRequest(..hand_recording().request, path: "/teams"),
           )
-        let key =
-          request_key(method: True, url: True, headers: False, body: False)
+        let key = get_request_key(
+          _,
+          method: True,
+          url: True,
+          headers: False,
+          body: False,
+        )
 
         // Act
         let assert Ok(Nil) =

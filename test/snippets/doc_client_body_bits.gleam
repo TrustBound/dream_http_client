@@ -1,5 +1,5 @@
 import dream_http_client/client.{
-  type ClientRequest, add_header, body_bits, host, method, new, path,
+  type ClientRequest, add_header, host, method, new, path, set_body_bits,
 }
 import gleam/http.{Put}
 
@@ -9,5 +9,5 @@ pub fn upload_request(file: BitArray) -> ClientRequest {
   |> host("files.example.com")
   |> path("/reports/2026.pdf")
   |> add_header("Content-Type", "application/pdf")
-  |> body_bits(file)
+  |> set_body_bits(file)
 }

@@ -1,8 +1,8 @@
-import dream_http_client/client.{type HttpResponse, body_text}
+import dream_http_client/client.{type HttpResponse, InvalidUtf8, parse_body_text}
 
 pub fn text_of(response: HttpResponse) -> String {
-  case body_text(response) {
+  case parse_body_text(response) {
     Ok(text) -> text
-    Error(Nil) -> "The body is not text"
+    Error(InvalidUtf8) -> "The body is not text"
   }
 }

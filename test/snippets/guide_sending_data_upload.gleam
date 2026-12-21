@@ -3,7 +3,7 @@
 //// Sends bytes that are not text, such as a file.
 
 import dream_http_client/client.{
-  type ClientRequest, type SendError, add_header, body_bits, method, send,
+  type ClientRequest, type SendError, add_header, method, send, set_body_bits,
 }
 import gleam/http.{Post}
 import gleam/result.{map}
@@ -15,7 +15,7 @@ pub fn upload(
   api
   |> method(Post)
   |> add_header("content-type", "application/octet-stream")
-  |> body_bits(bytes)
+  |> set_body_bits(bytes)
   |> send()
   |> map(fn(response) { response.body })
 }

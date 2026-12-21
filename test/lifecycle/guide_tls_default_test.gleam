@@ -4,7 +4,7 @@
 //// one test at a time.
 
 import dream_http_client/client.{
-  ConnectFailed, RequestError, configure_transport, host, new, port,
+  ConnectFailed, RequestError, apply_transport_config, host, new, port,
   transport_config,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
@@ -31,7 +31,7 @@ pub fn tests() -> TestSuite {
 
       // Act
       let greeting = fetch_greeting(api) |> map(fn(response) { response.body })
-      configure_transport(transport_config())
+      apply_transport_config(transport_config())
 
       // Assert
       greeting
@@ -56,7 +56,7 @@ pub fn tests() -> TestSuite {
           starts_with(reason, "{tls_alert,{unknown_ca,")
         _ -> False
       }
-      configure_transport(transport_config())
+      apply_transport_config(transport_config())
 
       // Assert
       rejected

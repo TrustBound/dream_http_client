@@ -20,16 +20,10 @@ import gleam/int.{to_string}
 import gleam/option.{type Option, None, Some}
 import gleam/string.{lowercase}
 
-/// Writes a warning to the log. Every log line of the client goes through
-/// the Erlang module `dream_http_client_log`, so the `log_level` setting of
-/// the transport configuration applies to it.
-@external(erlang, "dream_http_client_log", "warning")
-pub fn log_warning(message: String) -> Nil
-
 /// The settings that decide which connection a request uses
 ///
 /// `protocols` is the protocol preference (`default`, `http1_only`,
-/// `http2_only` or `http2_preferred`). `certificate_authority_file` is the
+/// `http2_only` or `http2_preferred`). `set_certificate_authority_file` is the
 /// PEM file of the certificate authorities to trust over TLS, in place of the
 /// system ones. `None` uses the client-wide default, and if that is not set,
 /// the system certificate authorities.
@@ -55,17 +49,11 @@ pub type StreamEvent(failure) {
   Failed(failure: failure)
 }
 
-@external(erlang, "dream_http_shim", "request_stream")
-fn request_stream(
-  method: Atom,
-  url: String,
-  headers: List(#(String, String)),
-  body: BitArray,
-  timeout_ms: Int,
-  connect_timeout_ms: Int,
-  autoredirect: Bool,
-  connection_settings: ConnectionSettings,
-) -> Pid
+/// Writes a warning to the log. Every log line of the client goes through
+/// the Erlang module `dream_http_client_log`, so the `set_log_level` setting of
+/// the transport configuration applies to it.
+@external(erlang, "dream_http_client_log", "warning")
+pub fn print_warning(message: String) -> Nil
 
 /// Get the next event of a stream that `start_gun_stream` started
 ///
@@ -73,13 +61,13 @@ fn request_stream(
 /// gives a `TimedOut` failure when no data comes within the timeout of the
 /// request.
 @external(erlang, "dream_http_shim", "fetch_next")
-pub fn fetch_next(owner: Pid) -> StreamEvent(failure)
+pub fn load_next_event(owner: Pid) -> StreamEvent(failure)
 
 /// Get the response headers of a stream that `start_gun_stream` started
 ///
 /// Returns the failure of the stream when the response did not start.
 @external(erlang, "dream_http_shim", "fetch_start_headers")
-pub fn fetch_start_headers(
+pub fn load_start_headers(
   owner: Pid,
 ) -> Result(#(Int, List(#(String, String))), failure)
 
@@ -135,21 +123,7 @@ pub fn start_gun_stream(
   autoredirect: Bool,
   connection_settings: ConnectionSettings,
 ) -> Pid {
-  let port_string = case request.port {
-    Some(port) -> ":" <> to_string(port)
-    None -> ""
-  }
-  let query_string = case request.query {
-    Some(query) -> "?" <> query
-    None -> ""
-  }
-  let url =
-    scheme_to_string(request.scheme)
-    <> "://"
-    <> request.host
-    <> port_string
-    <> request.path
-    <> query_string
+  let url = build_url(request)
   request_stream(
     atomize_method(request.method),
     url,
@@ -176,7 +150,7 @@ pub fn start_gun_stream(
 /// stops too.
 ///
 /// **Note:** This is an internal function used by the public API. Use
-/// `client.start_stream()` or `client.stream_to()` instead.
+/// `client.start_stream()` or `client.start_inbox_stream()` instead.
 ///
 /// ## Parameters
 ///
@@ -204,4 +178,38 @@ pub fn start_stream_messages(
 /// a chunk. The translator then lets gun read the next chunk from the
 /// server.
 @external(erlang, "dream_http_shim", "grant_next")
-pub fn grant_next(translator: Pid) -> Nil
+pub fn handle_next_chunk(translator: Pid) -> Nil
+
+/// Build the same URL for synchronous, pull and callback requests.
+pub fn build_url(request: Request(BitArray)) -> String {
+  let port_string = case request.port {
+    Some(port) -> ":" <> to_string(port)
+    None -> ""
+  }
+  let query_string = format_query(request)
+  scheme_to_string(request.scheme)
+  <> "://"
+  <> request.host
+  <> port_string
+  <> request.path
+  <> query_string
+}
+
+@external(erlang, "dream_http_shim", "request_stream")
+fn request_stream(
+  method: Atom,
+  url: String,
+  headers: List(#(String, String)),
+  body: BitArray,
+  timeout_ms: Int,
+  connect_timeout_ms: Int,
+  autoredirect: Bool,
+  connection_settings: ConnectionSettings,
+) -> Pid
+
+fn format_query(request: Request(BitArray)) -> String {
+  case request.query {
+    Some(query) -> "?" <> query
+    None -> ""
+  }
+}

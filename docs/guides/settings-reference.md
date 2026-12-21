@@ -24,13 +24,13 @@ Set these on a `ClientRequest` with the builder functions. They apply to that re
 | Path | `path(request, "/users")` | `get_path` | `""` |
 | Query | `query(request, "page=2")` | `get_query` | `None` |
 | Headers | `headers(request, [Header(..)])`, `add_header(request, name, value)` | `get_headers` | `[]` |
-| Body | `body(request, text)`, `body_bits(request, bytes)` | `get_body` | `<<>>` |
+| Body | `body(request, text)`, `set_body_bits(request, bytes)` | `get_body` | `<<>>` |
 | Timeout: the longest wait for the server, in ms | `timeout(request, ms)` | `get_timeout` | `None`: 30000 |
-| Connect timeout, in ms | `connect_timeout(request, ms)` | `get_connect_timeout` | `None`: the transport's `default_connect_timeout`, 15000 |
-| Follow redirects (at most 5) | `auto_redirect(request, False)` | `get_auto_redirect` | `None`: follow |
+| Connect timeout, in ms | `set_connect_timeout(request, ms)` | `get_connect_timeout` | `None`: the transport's `set_default_connect_timeout`, 15000 |
+| Follow redirects (at most 5) | `set_auto_redirect(request, False)` | `get_auto_redirect` | `None`: follow |
 | HTTP version | `protocols(request, Http2Only)` | `get_protocols` | `None`: see [Protocols](#protocols) |
-| Certificate authority file | `certificate_authority_file(request, path)` | `get_certificate_authority_file` | `None`: the transport's `default_certificate_authority_file`, or the system authorities |
-| Connection pool | `pool(request, new_pool(max_connections: n))` | `get_pool`, and `get_pool_max_connections` for its limit | `None`: the shared pool, limited by `max_connections` |
+| Certificate authority file | `set_certificate_authority_file(request, path)` | `get_certificate_authority_file` | `None`: the transport's `set_default_certificate_authority_file`, or the system authorities |
+| Connection pool | `pool(request, new_pool(max_connections: n))` | `get_pool`, and `get_pool_max_connections` for its limit | `None`: the shared pool, limited by `set_max_connections` |
 | Recorder | `recorder(request, recorder)` | `get_recorder` | `None` |
 
 Guides: [Sending data to an API](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/sending-data.md) for the request parts, [Handling errors, timeouts and retries](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/errors.md) for the timeouts and redirects, [Controlling connections](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/connection-pools.md) for protocols and pools, and [Calling a service with a private certificate authority](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/tls-and-certificate-authorities.md) for the certificate authority file.
@@ -41,32 +41,32 @@ Guides: [Sending data to an API](https://github.com/TrustBound/dream_http_client
 
 | Callback | Set with | Called with |
 |:---|:---|:---|
-| The response headers arrived | `on_stream_start(request, fn(headers))` | `List(Header)` |
-| The next part of the body arrived | `on_stream_chunk(request, fn(data))` | `BitArray` |
-| The body is complete | `on_stream_end(request, fn(trailers))` | `List(Header)`, the trailing headers, often empty |
-| The stream failed | `on_stream_error(request, fn(failure))` | `StreamFailure` |
+| The response headers arrived | `set_start_handler(request, fn(headers))` | `List(Header)` |
+| The next part of the body arrived | `set_chunk_handler(request, fn(data))` | `BitArray` |
+| The body is complete | `set_end_handler(request, fn(trailers))` | `List(Header)`, the trailing headers, often empty |
+| The stream failed | `set_error_handler(request, fn(failure))` | `StreamFailure` |
 
 Guide: [Streaming a response](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/streaming.md#step-4-stream-in-the-background-with-callbacks).
 
 ## Transport settings
 
-These apply to every request. Build a `TransportConfig` with `transport_config()` and the setting functions, then apply it with `configure_transport(config)`. `configure_transport` sets every setting of the configuration, so a setting you don't set goes back to its default.
+These apply to every request. Build a `TransportConfig` with `transport_config()` and the setting functions, then apply it with `apply_transport_config(config)`. `apply_transport_config` sets every setting of the configuration, so a setting you don't set goes back to its default.
 
 | Setting | Set with | Read with | Default |
 |:---|:---|:---|:---|
-| Connections to each host | `max_connections(config, n)` | `get_max_connections` | 50 |
-| Idle time before the pool closes a connection, in ms. A new value applies at once | `idle_timeout(config, ms)` | `get_idle_timeout` | 60000 |
-| Connect timeout of a request that sets none, in ms | `default_connect_timeout(config, ms)` | `get_default_connect_timeout` | 15000 |
-| DNS lookup timeout, in ms | `domain_lookup_timeout(config, ms)` | `get_domain_lookup_timeout` | 5000 |
-| TLS handshake timeout, in ms | `tls_handshake_timeout(config, ms)` | `get_tls_handshake_timeout` | 10000 |
+| Connections to each host | `set_max_connections(config, n)` | `get_max_connections` | 50 |
+| Idle time before the pool closes a connection, in ms. A new value applies at once | `set_idle_timeout(config, ms)` | `get_idle_timeout` | 60000 |
+| Connect timeout of a request that sets none, in ms | `set_default_connect_timeout(config, ms)` | `get_default_connect_timeout` | 15000 |
+| DNS lookup timeout, in ms | `set_domain_lookup_timeout(config, ms)` | `get_domain_lookup_timeout` | 5000 |
+| TLS handshake timeout, in ms | `set_tls_handshake_timeout(config, ms)` | `get_tls_handshake_timeout` | 10000 |
 | HTTP/2 ping interval, in ms | `keepalive(config, ms)` | `get_keepalive` | 30000 |
-| HTTP/2 pings without an answer before the connection closes | `keepalive_tolerance(config, n)` | `get_keepalive_tolerance` | 3 |
-| HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` that the client sends to the server | `max_concurrent_streams(config, n)` | `get_max_concurrent_streams` | 100 |
-| HTTP/2 connection flow-control window, in bytes | `initial_connection_window_size(config, bytes)` | `get_initial_connection_window_size` | 65535 |
-| HTTP/2 stream flow-control window, in bytes | `initial_stream_window_size(config, bytes)` | `get_initial_stream_window_size` | 65535 |
-| Wait for a graceful close, in ms | `closing_timeout(config, ms)` | `get_closing_timeout` | 15000 |
-| Certificate authority file of a request that sets none | `default_certificate_authority_file(config, path)` | `get_default_certificate_authority_file` | `None`: the system authorities |
-| Log level | `log_level(config, level)` | `get_log_level` | `LogWarning` |
+| HTTP/2 pings without an answer before the connection closes | `set_keepalive_tolerance(config, n)` | `get_keepalive_tolerance` | 3 |
+| HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` that the client sends to the server | `set_max_concurrent_streams(config, n)` | `get_max_concurrent_streams` | 100 |
+| HTTP/2 connection flow-control window, in bytes | `set_initial_connection_window_size(config, bytes)` | `get_initial_connection_window_size` | 65535 |
+| HTTP/2 stream flow-control window, in bytes | `set_initial_stream_window_size(config, bytes)` | `get_initial_stream_window_size` | 65535 |
+| Wait for a graceful close, in ms | `set_closing_timeout(config, ms)` | `get_closing_timeout` | 15000 |
+| Certificate authority file of a request that sets none | `set_default_certificate_authority_file(config, path)` | `get_default_certificate_authority_file` | `None`: the system authorities |
+| Log level | `set_log_level(config, level)` | `get_log_level` | `LogWarning` |
 
 Guide: [Controlling connections](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/connection-pools.md#step-5-tune-the-transport-for-a-busy-service).
 
@@ -83,7 +83,7 @@ The values of `protocols(request, value)`:
 
 ## Log levels
 
-The values of `log_level(config, value)`. The client writes every line through one module, and the level applies to all of its lines and to no other logging in your program. A new level applies when `configure_transport` returns.
+The values of `set_log_level(config, value)`. The client writes every line through one module, and the level applies to all of its lines and to no other logging in your program. A new level applies when `apply_transport_config` returns.
 
 | Value | What the client writes |
 |:---|:---|
@@ -103,9 +103,9 @@ Build a recorder with `recorder.new()` and these functions, then start it with `
 |:---|:---|:---|
 | Mode | `mode(builder, recorder.Record)`, `recorder.Playback` or `recorder.Passthrough`. For a mode in a text, `recorder.parse_mode("playback")` | `recorder.Passthrough` |
 | Directory of the recording files | `directory(builder, path)` | None. Record and playback mode need one: without it, `start` returns `Error("Recorder directory is required for record/playback")` |
-| Match key | `key(builder, matching.request_key(method:, url:, headers:, body:))` | method and URL |
-| Request transformer, in every mode | `request_transformer(builder, fn(request))` | no change |
-| Response transformer, in record mode only | `response_transformer(builder, fn(request, response))` | no change |
+| Match key | `key(builder, matching.get_request_key(method:, url:, headers:, body:))` | method and URL |
+| Request transformer, in every mode | `set_request_transformer(builder, fn(request))` | no change |
+| Response transformer, in record mode only | `set_response_transformer(builder, fn(request, response))` | no change |
 
 The match key also names the recording file: `{method}_{host}_{path}_{key hash}.json`, where the key hash is the first 16 hex characters of the SHA-256 of the key. A record run reads the directory at start, and the first recording of a key replaces the files that held that key. The files of the other keys stay.
 

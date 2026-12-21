@@ -1,10 +1,10 @@
 import dream_http_client/client.{
-  Header, Http1Only, Http2Only, Http2Preferred, add_header, auto_redirect, body,
-  certificate_authority_file, connect_timeout, get_auto_redirect, get_body,
-  get_certificate_authority_file, get_connect_timeout, get_headers, get_host,
-  get_method, get_path, get_port, get_protocols, get_query, get_recorder,
-  get_scheme, get_timeout, headers, host, method, new, path, port, protocols,
-  query, scheme, timeout,
+  Header, Http1Only, Http2Only, Http2Preferred, add_header, body,
+  get_auto_redirect, get_body, get_certificate_authority_file,
+  get_connect_timeout, get_headers, get_host, get_method, get_path, get_port,
+  get_protocols, get_query, get_recorder, get_scheme, get_timeout, headers, host,
+  method, new, path, port, protocols, query, scheme, set_auto_redirect,
+  set_certificate_authority_file, set_connect_timeout, timeout,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -320,7 +320,7 @@ pub fn tests() -> TestSuite {
       let request = new()
 
       // Act
-      let value = connect_timeout(request, 5000) |> get_connect_timeout
+      let value = set_connect_timeout(request, 5000) |> get_connect_timeout
 
       // Assert
       value
@@ -333,7 +333,7 @@ pub fn tests() -> TestSuite {
       let request = new()
 
       // Act
-      let value = connect_timeout(request, 0) |> get_connect_timeout
+      let value = set_connect_timeout(request, 0) |> get_connect_timeout
 
       // Assert
       value
@@ -346,7 +346,7 @@ pub fn tests() -> TestSuite {
       let request = new()
 
       // Act
-      let value = auto_redirect(request, False) |> get_auto_redirect
+      let value = set_auto_redirect(request, False) |> get_auto_redirect
 
       // Assert
       value
@@ -359,7 +359,7 @@ pub fn tests() -> TestSuite {
       let request = new()
 
       // Act
-      let value = auto_redirect(request, True) |> get_auto_redirect
+      let value = set_auto_redirect(request, True) |> get_auto_redirect
 
       // Assert
       value
@@ -438,7 +438,7 @@ pub fn tests() -> TestSuite {
 
       // Act
       let value =
-        certificate_authority_file(request, "/etc/ssl/ca.pem")
+        set_certificate_authority_file(request, "/etc/ssl/ca.pem")
         |> get_certificate_authority_file
 
       // Assert

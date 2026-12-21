@@ -1,7 +1,7 @@
-import dream_http_client/matching.{request_key}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder.{
   Playback, Record, add_recording, directory, find_recording, key, mode, new,
-  request_transformer, start, stop,
+  set_request_transformer, start, stop,
 }
 import dream_http_client/recording.{Recording}
 import dream_http_client/storage.{load_recordings}
@@ -24,8 +24,14 @@ pub fn tests() -> TestSuite {
         new()
         |> directory(path)
         |> mode(Record)
-        |> key(request_key(method: True, url: True, headers: True, body: True))
-        |> request_transformer(scrub_auth_and_body)
+        |> key(get_request_key(
+          _,
+          method: True,
+          url: True,
+          headers: True,
+          body: True,
+        ))
+        |> set_request_transformer(scrub_auth_and_body)
         |> start()
 
       // Act
@@ -60,8 +66,14 @@ pub fn tests() -> TestSuite {
         new()
         |> directory(path)
         |> mode(Record)
-        |> key(request_key(method: True, url: True, headers: True, body: True))
-        |> request_transformer(scrub_auth_and_body)
+        |> key(get_request_key(
+          _,
+          method: True,
+          url: True,
+          headers: True,
+          body: True,
+        ))
+        |> set_request_transformer(scrub_auth_and_body)
         |> start()
       let assert Ok(Nil) =
         add_recording(
@@ -76,8 +88,14 @@ pub fn tests() -> TestSuite {
         new()
         |> directory(path)
         |> mode(Playback)
-        |> key(request_key(method: True, url: True, headers: True, body: True))
-        |> request_transformer(scrub_auth_and_body)
+        |> key(get_request_key(
+          _,
+          method: True,
+          url: True,
+          headers: True,
+          body: True,
+        ))
+        |> set_request_transformer(scrub_auth_and_body)
         |> start()
 
       // Act

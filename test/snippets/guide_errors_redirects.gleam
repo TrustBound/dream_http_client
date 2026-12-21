@@ -2,7 +2,9 @@
 ////
 //// Reads where a redirect points, instead of following it.
 
-import dream_http_client/client.{type ClientRequest, auto_redirect, path, send}
+import dream_http_client/client.{
+  type ClientRequest, path, send, set_auto_redirect,
+}
 import gleam/list.{find}
 import gleam/result.{map, replace_error, try}
 
@@ -13,7 +15,7 @@ pub fn redirect_target(
   use response <- try(
     api
     |> path(from)
-    |> auto_redirect(False)
+    |> set_auto_redirect(False)
     |> send()
     |> replace_error(Nil),
   )

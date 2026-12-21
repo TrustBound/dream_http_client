@@ -15,6 +15,7 @@
 %%   `{translator_start, Status, Headers}`, `{translator_chunk, Data}`,
 %%   `{translator_end, Trailers}` or `{translator_error, StreamFailure}`.
 
+-export([stream_owner_init/2, translator_init/2]).
 -export([request_sync/8, request_stream/8, fetch_next/1, fetch_start_headers/1,
          request_stream_messages/8, grant_next/1, configure_transport/1,
          apply_log_level/1]).
@@ -255,7 +256,7 @@ request_stream(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedi
     Request = request(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedirect, Settings,
                       ?STREAM_WINDOW),
     Requester = self(),
-    spawn(fun() -> stream_owner_init(Request, Requester) end).
+    spawn(?MODULE, stream_owner_init, [Request, Requester]).
 
 stream_owner_init(Request = #{timeout := TimeoutMs}, Requester) ->
     erlang:monitor(process, Requester),
@@ -382,7 +383,7 @@ request_stream_messages(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs,
     Request = request(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedirect, Settings,
                       ?STREAM_WINDOW),
     StreamPid = self(),
-    spawn_link(fun() -> translator_init(Request, StreamPid) end).
+    spawn_link(?MODULE, translator_init, [Request, StreamPid]).
 
 %% The stream process handled a chunk. The translator lets gun read the
 %% next data message.
@@ -442,7 +443,7 @@ translate(Translator = {_ConnPid, _StreamRef, Lease, _StreamPid, _TimeoutMs}, Me
 
 %% Sends the events to the stream process and returns the last one.
 send_events({_ConnPid, _StreamRef, _Lease, StreamPid, _TimeoutMs}, Events) ->
-    lists:foreach(fun(Event) -> StreamPid ! {http, translator_message(Event)} end, Events),
+    [StreamPid ! {http, translator_message(Event)} || Event <- Events],
     lists:last(Events).
 
 translator_message({chunk, Data}) -> {translator_chunk, Data};
@@ -583,7 +584,7 @@ gleam_headers(Headers) ->
 
 maybe_add_accept_encoding(Headers) ->
     HasAcceptEncoding = lists:any(
-        fun({K, _V}) -> string:lowercase(K) =:= <<"accept-encoding">> end,
+        fun is_accept_encoding/1,
         Headers),
     case HasAcceptEncoding of
         true -> Headers;
@@ -750,3 +751,6 @@ connect_error(Reason) -> {connect_failed, inspect(Reason)}.
 
 inspect(Term) ->
     unicode:characters_to_binary(io_lib:format("~p", [Term])).
+
+is_accept_encoding({Name, _Value}) ->
+    string:lowercase(Name) =:= <<"accept-encoding">>.
