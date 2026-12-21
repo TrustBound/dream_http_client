@@ -3,25 +3,28 @@
 //// Each test reads at most five items, so a yielder that does not end
 //// gives a list that is too long, and the test does not hang.
 
-import dream_http_client/client
-import dream_http_client/recorder.{directory, mode, start}
+import dream_http_client/client.{
+  type ClientRequest, type StreamFailure, stream_failure_to_string,
+  stream_yielder, timeout,
+}
+import dream_http_client/recorder.{Record, directory, mode, new, start, stop}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/edge_server
-import fixtures/mock_server
-import fixtures/stream_process
-import fixtures/temp_directory
-import gleam/bytes_tree.{type BytesTree}
-import gleam/list
-import gleam/yielder
+import fixtures/edge_server.{requests_received, with}
+import fixtures/mock_server.{closed_port, get}
+import fixtures/stream_process.{kill_yielder_owner}
+import fixtures/temp_directory.{path}
+import gleam/bytes_tree.{type BytesTree, to_bit_array}
+import gleam/list.{length, map}
+import gleam/yielder.{Next, step, take, to_list}
 
 pub fn tests() -> TestSuite {
   describe("client.stream_yielder after an error", [
     group("without a recorder", [
       it("ends after the error of a stream that drops", fn() {
         // Arrange
-        let request = mock_server.get("/stream/drop")
+        let request = get("/stream/drop")
 
         // Act
         let items = read_at_most_five(request)
@@ -38,7 +41,7 @@ pub fn tests() -> TestSuite {
       }),
       it("ends after the error of a stream that times out", fn() {
         // Arrange
-        let request = mock_server.get("/stream/slow") |> client.timeout(300)
+        let request = get("/stream/slow") |> timeout(300)
 
         // Act
         let items = read_at_most_five(request)
@@ -51,7 +54,7 @@ pub fn tests() -> TestSuite {
       }),
       it("ends after the error of a 500 response", fn() {
         // Arrange
-        let request = mock_server.get("/stream/error")
+        let request = get("/stream/error")
 
         // Act
         let items = read_at_most_five(request)
@@ -68,7 +71,7 @@ pub fn tests() -> TestSuite {
       }),
       it("ends after the error of a refused connection", fn() {
         // Arrange
-        let request = mock_server.closed_port("/")
+        let request = closed_port("/")
 
         // Act
         let items = read_at_most_five(request)
@@ -81,12 +84,12 @@ pub fn tests() -> TestSuite {
       }),
       it("sends the request of a 500 response one time", fn() {
         // Arrange
-        use port <- edge_server.with("server_error")
+        use port <- with("server_error")
         let request = edge_server.request(port)
 
         // Act
         let _items = read_at_most_five(request)
-        let requests = edge_server.requests_received(port)
+        let requests = requests_received(port)
 
         // Assert
         requests
@@ -96,17 +99,17 @@ pub fn tests() -> TestSuite {
       }),
       it("ends after ProcessDown when the stream owner is dead", fn() {
         // Arrange
-        let assert yielder.Next(_first_chunk, rest) =
-          client.stream_yielder(mock_server.get("/stream/fast"))
-          |> yielder.step
+        let assert Next(_first_chunk, rest) =
+          stream_yielder(get("/stream/fast"))
+          |> step
 
         // Act
-        let killed = stream_process.kill_yielder_owner()
+        let killed = kill_yielder_owner()
         let items =
           rest
-          |> yielder.take(5)
-          |> yielder.to_list
-          |> list.map(describe_item)
+          |> take(5)
+          |> to_list
+          |> map(describe_item)
 
         // Assert
         #(killed, items)
@@ -116,14 +119,14 @@ pub fn tests() -> TestSuite {
       }),
       it("lets to_list return on a stream that drops", fn() {
         // Arrange
-        let request = mock_server.get("/stream/drop")
+        let request = get("/stream/drop")
 
         // Act
         let count =
-          client.stream_yielder(request)
-          |> yielder.take(5)
-          |> yielder.to_list
-          |> list.length
+          stream_yielder(request)
+          |> take(5)
+          |> to_list
+          |> length
 
         // Assert
         count
@@ -136,15 +139,15 @@ pub fn tests() -> TestSuite {
       it("ends after the error of a stream that drops", fn() {
         // Arrange
         let assert Ok(rec) =
-          recorder.new()
-          |> directory(temp_directory.path("yielder_failure_record_drop"))
-          |> mode(recorder.Record)
+          new()
+          |> directory(path("yielder_failure_record_drop"))
+          |> mode(Record)
           |> start()
-        let request = mock_server.get("/stream/drop") |> client.recorder(rec)
+        let request = get("/stream/drop") |> client.recorder(rec)
 
         // Act
         let items = read_at_most_five(request)
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         items
@@ -159,18 +162,18 @@ pub fn tests() -> TestSuite {
       it("ends after the error of a stream that times out", fn() {
         // Arrange
         let assert Ok(rec) =
-          recorder.new()
-          |> directory(temp_directory.path("yielder_failure_record_timeout"))
-          |> mode(recorder.Record)
+          new()
+          |> directory(path("yielder_failure_record_timeout"))
+          |> mode(Record)
           |> start()
         let request =
-          mock_server.get("/stream/slow")
-          |> client.timeout(300)
+          get("/stream/slow")
+          |> timeout(300)
           |> client.recorder(rec)
 
         // Act
         let items = read_at_most_five(request)
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         items
@@ -181,15 +184,15 @@ pub fn tests() -> TestSuite {
       it("ends after the error of a 500 response", fn() {
         // Arrange
         let assert Ok(rec) =
-          recorder.new()
-          |> directory(temp_directory.path("yielder_failure_record_500"))
-          |> mode(recorder.Record)
+          new()
+          |> directory(path("yielder_failure_record_500"))
+          |> mode(Record)
           |> start()
-        let request = mock_server.get("/stream/error") |> client.recorder(rec)
+        let request = get("/stream/error") |> client.recorder(rec)
 
         // Act
         let items = read_at_most_five(request)
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         items
@@ -203,18 +206,18 @@ pub fn tests() -> TestSuite {
       }),
       it("sends the request of a 500 response one time", fn() {
         // Arrange
-        use port <- edge_server.with("server_error")
+        use port <- with("server_error")
         let assert Ok(rec) =
-          recorder.new()
-          |> directory(temp_directory.path("yielder_failure_record_count"))
-          |> mode(recorder.Record)
+          new()
+          |> directory(path("yielder_failure_record_count"))
+          |> mode(Record)
           |> start()
         let request = edge_server.request(port) |> client.recorder(rec)
 
         // Act
         let _items = read_at_most_five(request)
-        let assert Ok(Nil) = recorder.stop(rec)
-        let requests = edge_server.requests_received(port)
+        let assert Ok(Nil) = stop(rec)
+        let requests = requests_received(port)
 
         // Assert
         requests
@@ -228,20 +231,18 @@ pub fn tests() -> TestSuite {
 
 // Reads at most five items of the yielder of `request`. A chunk becomes its
 // bytes, and an error becomes its text.
-fn read_at_most_five(
-  request: client.ClientRequest,
-) -> List(Result(BitArray, String)) {
-  client.stream_yielder(request)
-  |> yielder.take(5)
-  |> yielder.to_list
-  |> list.map(describe_item)
+fn read_at_most_five(request: ClientRequest) -> List(Result(BitArray, String)) {
+  stream_yielder(request)
+  |> take(5)
+  |> to_list
+  |> map(describe_item)
 }
 
 fn describe_item(
-  item: Result(BytesTree, client.StreamFailure),
+  item: Result(BytesTree, StreamFailure),
 ) -> Result(BitArray, String) {
   case item {
-    Ok(chunk) -> Ok(bytes_tree.to_bit_array(chunk))
-    Error(failure) -> Error(client.stream_failure_to_string(failure))
+    Ok(chunk) -> Ok(to_bit_array(chunk))
+    Error(failure) -> Error(stream_failure_to_string(failure))
   }
 }

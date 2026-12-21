@@ -6,24 +6,28 @@
 //// A miss sends nothing to the network, so the port of the requests needs
 //// no server.
 
-import dream_http_client/client.{NoRecording, RequestError, Unexpected}
-import dream_http_client/matching
+import dream_http_client/client.{
+  type ClientRequest, type TransportError, NoRecording, RequestError, Unexpected,
+  add_header, host, port, scheme, send, transport_error_to_string,
+}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder.{
-  Body, Difference, Header, NearestRecording, Origin, Query, directory, mode,
-  start,
+  type Recorder, Body, Difference, Header, NearestRecording, Origin, Playback,
+  Query, directory, find_playback_miss, key, mode, set_request_transformer,
+  start, stop,
 }
 import dream_http_client/recording.{
   type RecordedRequest, BlockingResponse, RecordedRequest, Recording,
 }
-import dream_http_client/storage
+import dream_http_client/storage.{save_recording_immediately}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/temp_directory
-import gleam/http
-import gleam/list
-import gleam/option.{None, Some}
-import gleam/string
+import gleam/http.{Get, Http, Post}
+import gleam/list.{filter}
+import gleam/option.{type Option, None, Some}
+import gleam/string.{contains, replace}
 
 pub fn tests() -> TestSuite {
   describe("the nearest recordings of a playback miss", [
@@ -106,7 +110,7 @@ pub fn tests() -> TestSuite {
         // Act
         let paths =
           forecast("/v1/forecast/oslo", "units=metric")
-          |> client.add_header("accept", "application/json")
+          |> add_header("accept", "application/json")
           |> client.body("{\"days\":3}")
           |> client.recorder(playback)
           |> miss()
@@ -159,7 +163,7 @@ pub fn tests() -> TestSuite {
         // Act
         let text =
           forecast("/v1/forecast/oslo", "units=metric")
-          |> client.add_header("accept", "application/json")
+          |> add_header("accept", "application/json")
           |> client.body("{\"days\":3}")
           |> client.recorder(playback)
           |> miss_text()
@@ -203,7 +207,7 @@ pub fn tests() -> TestSuite {
         // Act
         let differences =
           forecast("/v1/forecast/oslo", "units=metric")
-          |> client.add_header("accept", "application/json")
+          |> add_header("accept", "application/json")
           |> client.recorder(playback)
           |> miss()
           |> nearest_differences()
@@ -290,7 +294,7 @@ pub fn tests() -> TestSuite {
         // Act
         let differences =
           forecast("/v1/forecast/oslo", "units=imperial")
-          |> client.add_header("accept", "application/json")
+          |> add_header("accept", "application/json")
           |> client.recorder(playback)
           |> miss()
           |> nearest_differences()
@@ -349,7 +353,7 @@ pub fn tests() -> TestSuite {
         // Act
         let text =
           forecast("/v1/forecast/oslo", "units=imperial")
-          |> client.add_header("accept", "application/json")
+          |> add_header("accept", "application/json")
           |> client.body("{\"days\":3}")
           |> client.recorder(playback)
           |> miss_text()
@@ -375,8 +379,8 @@ pub fn tests() -> TestSuite {
         // Act
         let differences =
           client.new()
-          |> client.scheme(http.Http)
-          |> client.host("localhost")
+          |> scheme(Http)
+          |> host("localhost")
           |> client.path("/v1/forecast/oslo")
           |> client.query("units=metric")
           |> client.recorder(playback)
@@ -408,7 +412,7 @@ pub fn tests() -> TestSuite {
         // Act
         let text =
           forecast("/v1/forecast/oslo", "token=hunter2&units=metric")
-          |> client.add_header("authorization", "Bearer hunter2")
+          |> add_header("authorization", "Bearer hunter2")
           |> client.recorder(playback)
           |> miss_text()
 
@@ -433,10 +437,10 @@ pub fn tests() -> TestSuite {
         // Act
         let has_secret =
           forecast("/v1/forecast/oslo", "token=hunter2&units=metric")
-          |> client.add_header("authorization", "Bearer hunter2")
+          |> add_header("authorization", "Bearer hunter2")
           |> client.recorder(playback)
           |> miss_text()
-          |> string.contains("hunter2")
+          |> contains("hunter2")
 
         // Assert
         has_secret
@@ -472,7 +476,7 @@ pub fn tests() -> TestSuite {
         let dir = temp_directory.path("nearest_none_method")
         save(
           dir,
-          RecordedRequest(..oslo(Some("units=metric")), method: http.Post),
+          RecordedRequest(..oslo(Some("units=metric")), method: Post),
           "imperial",
         )
         let playback = playback(dir)
@@ -495,10 +499,10 @@ pub fn tests() -> TestSuite {
       it("playback_miss of a stopped recorder is None", fn() {
         // Arrange
         let playback = playback(temp_directory.path("nearest_stopped"))
-        let assert Ok(Nil) = recorder.stop(playback)
+        let assert Ok(Nil) = stop(playback)
 
         // Act
-        let value = recorder.playback_miss(playback, oslo(None))
+        let value = find_playback_miss(playback, oslo(None))
 
         // Assert
         value
@@ -511,20 +515,20 @@ pub fn tests() -> TestSuite {
 }
 
 /// A GET of `path` on localhost:19801 with a query, and no recorder yet.
-fn forecast(path: String, query: String) -> client.ClientRequest {
+fn forecast(path: String, query: String) -> ClientRequest {
   client.new()
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
-  |> client.port(19_801)
+  |> scheme(Http)
+  |> host("localhost")
+  |> port(19_801)
   |> client.path(path)
   |> client.query(query)
 }
 
 /// The recorded GET of /v1/forecast/oslo with a query.
-fn oslo(query: option.Option(String)) -> RecordedRequest {
+fn oslo(query: Option(String)) -> RecordedRequest {
   RecordedRequest(
-    method: http.Get,
-    scheme: http.Http,
+    method: Get,
+    scheme: Http,
     host: "localhost",
     port: Some(19_801),
     path: "/v1/forecast/oslo",
@@ -552,7 +556,7 @@ fn full(
 fn save(dir: String, request: RecordedRequest, label: String) -> Nil {
   let response = BlockingResponse(status: 200, headers: [], body: <<"ok">>)
   let assert Ok(Nil) =
-    storage.save_recording_immediately(
+    save_recording_immediately(
       dir,
       Recording(request: request, response: response),
       label,
@@ -560,18 +564,19 @@ fn save(dir: String, request: RecordedRequest, label: String) -> Nil {
   Nil
 }
 
-fn playback(dir: String) -> recorder.Recorder {
+fn playback(dir: String) -> Recorder {
   let assert Ok(rec) =
-    recorder.new() |> directory(dir) |> mode(recorder.Playback) |> start()
+    recorder.new() |> directory(dir) |> mode(Playback) |> start()
   rec
 }
 
-fn playback_with_full_key(dir: String) -> recorder.Recorder {
+fn playback_with_full_key(dir: String) -> Recorder {
   let assert Ok(rec) =
     recorder.new()
     |> directory(dir)
-    |> mode(recorder.Playback)
-    |> recorder.key(matching.request_key(
+    |> mode(Playback)
+    |> key(get_request_key(
+      _,
       method: True,
       url: True,
       headers: True,
@@ -583,18 +588,19 @@ fn playback_with_full_key(dir: String) -> recorder.Recorder {
 
 /// A playback recorder whose key compares headers, and whose request
 /// transformer drops the authorization header and scrubs the token.
-fn scrubbing_playback(dir: String) -> recorder.Recorder {
+fn scrubbing_playback(dir: String) -> Recorder {
   let assert Ok(rec) =
     recorder.new()
     |> directory(dir)
-    |> mode(recorder.Playback)
-    |> recorder.key(matching.request_key(
+    |> mode(Playback)
+    |> key(get_request_key(
+      _,
       method: True,
       url: True,
       headers: True,
       body: False,
     ))
-    |> recorder.request_transformer(scrub)
+    |> set_request_transformer(scrub)
     |> start()
   rec
 }
@@ -602,10 +608,8 @@ fn scrubbing_playback(dir: String) -> recorder.Recorder {
 fn scrub(request: RecordedRequest) -> RecordedRequest {
   RecordedRequest(
     ..request,
-    headers: list.filter(request.headers, fn(header) {
-      header.0 != "authorization"
-    }),
-    query: option.map(request.query, string.replace(
+    headers: filter(request.headers, fn(header) { header.0 != "authorization" }),
+    query: option.map(request.query, replace(
       _,
       "token=hunter2",
       "token=scrubbed",
@@ -613,18 +617,18 @@ fn scrub(request: RecordedRequest) -> RecordedRequest {
   )
 }
 
-fn miss(request: client.ClientRequest) -> client.TransportError {
-  case client.send(request) {
+fn miss(request: ClientRequest) -> TransportError {
+  case send(request) {
     Error(RequestError(error: error)) -> error
     _ -> Unexpected(raw: "The request did not miss")
   }
 }
 
-fn miss_text(request: client.ClientRequest) -> String {
-  client.transport_error_to_string(miss(request))
+fn miss_text(request: ClientRequest) -> String {
+  transport_error_to_string(miss(request))
 }
 
-fn nearest_paths(error: client.TransportError) -> List(String) {
+fn nearest_paths(error: TransportError) -> List(String) {
   case error {
     NoRecording(nearest: nearest, ..) ->
       list.map(nearest, fn(candidate) { candidate.path })
@@ -633,7 +637,7 @@ fn nearest_paths(error: client.TransportError) -> List(String) {
 }
 
 fn nearest_differences(
-  error: client.TransportError,
+  error: TransportError,
 ) -> List(List(recorder.Difference)) {
   case error {
     NoRecording(nearest: nearest, ..) ->

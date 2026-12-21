@@ -1,7 +1,7 @@
-import dream_http_client/client
+import dream_http_client/client.{type ClientRequest, host, new, port}
 
-pub fn local_request() -> client.ClientRequest {
-  client.new()
-  |> client.host("localhost")
-  |> client.port(3000)
+pub fn local_request() -> ClientRequest {
+  new()
+  |> host("localhost")
+  |> port(3000)
 }

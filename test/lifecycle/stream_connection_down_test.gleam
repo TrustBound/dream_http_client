@@ -9,15 +9,19 @@
 //// Each test restarts the application, so the pool holds only the
 //// connection of the stream under test.
 
-import dream_http_client/client
+import dream_http_client/client.{
+  ProcessDown, TransportFailure, apply_transport_config, set_chunk_handler,
+  set_error_handler, set_idle_timeout, start_stream, stream_yielder, timeout,
+  transport_config,
+}
 import dream_test/matchers.{be_equal, be_ok, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/application.{kill_connections, restart_application}
-import fixtures/mock_server
-import gleam/erlang/process
-import gleam/list
-import gleam/yielder
+import fixtures/mock_server.{get, port}
+import gleam/erlang/process.{new_subject, receive, send}
+import gleam/list.{last}
+import gleam/yielder.{Next, first, step, to_list}
 
 pub fn tests() -> TestSuite {
   describe("a stream and its connection", [
@@ -26,22 +30,17 @@ pub fn tests() -> TestSuite {
       fn() {
         // Arrange
         restart_application()
-        let request = mock_server.get("/stream/slow") |> client.timeout(10_000)
-        let assert yielder.Next(_first_chunk, rest) =
-          client.stream_yielder(request) |> yielder.step
-        let _killed = kill_connections(mock_server.port())
+        let request = get("/stream/slow") |> timeout(10_000)
+        let assert Next(_first_chunk, rest) = stream_yielder(request) |> step
+        let _killed = kill_connections(port())
 
         // Act
-        let next = yielder.first(rest)
+        let next = first(rest)
 
         // Assert
         next
         |> should
-        |> be_equal(
-          Ok(
-            Error(client.TransportFailure(client.ProcessDown(reason: "killed"))),
-          ),
-        )
+        |> be_equal(Ok(Error(TransportFailure(ProcessDown(reason: "killed")))))
         |> or_fail_with(
           "The stream should fail with ProcessDown, not wait for its timeout",
         )
@@ -52,28 +51,24 @@ pub fn tests() -> TestSuite {
       fn() {
         // Arrange
         restart_application()
-        let chunks = process.new_subject()
-        let failures = process.new_subject()
+        let chunks = new_subject()
+        let failures = new_subject()
         let request =
-          mock_server.get("/stream/slow")
-          |> client.timeout(10_000)
-          |> client.on_stream_chunk(fn(chunk) { process.send(chunks, chunk) })
-          |> client.on_stream_error(fn(failure) {
-            process.send(failures, failure)
-          })
-        let assert Ok(_handle) = client.start_stream(request)
-        let assert Ok(_first_chunk) = process.receive(chunks, 5000)
-        let _killed = kill_connections(mock_server.port())
+          get("/stream/slow")
+          |> timeout(10_000)
+          |> set_chunk_handler(fn(chunk) { send(chunks, chunk) })
+          |> set_error_handler(fn(failure) { send(failures, failure) })
+        let _handle = start_stream(request)
+        let assert Ok(_first_chunk) = receive(chunks, 5000)
+        let _killed = kill_connections(port())
 
         // Act
-        let failure = process.receive(failures, 5000)
+        let failure = receive(failures, 5000)
 
         // Assert
         failure
         |> should
-        |> be_equal(
-          Ok(client.TransportFailure(client.ProcessDown(reason: "killed"))),
-        )
+        |> be_equal(Ok(TransportFailure(ProcessDown(reason: "killed"))))
         |> or_fail_with(
           "The stream should fail with ProcessDown, not wait for its timeout",
         )
@@ -82,15 +77,14 @@ pub fn tests() -> TestSuite {
     it("keeps its connection when it lasts longer than the idle timeout", fn() {
       // Arrange
       restart_application()
-      client.transport_config()
-      |> client.idle_timeout(200)
-      |> client.configure_transport()
-      let request = mock_server.get("/stream/slow") |> client.timeout(10_000)
+      transport_config()
+      |> set_idle_timeout(200)
+      |> apply_transport_config()
+      let request = get("/stream/slow") |> timeout(10_000)
 
       // Act
-      let last_item =
-        client.stream_yielder(request) |> yielder.to_list |> list.last
-      client.transport_config() |> client.configure_transport()
+      let last_item = stream_yielder(request) |> to_list |> last
+      transport_config() |> apply_transport_config()
 
       // Assert
       last_item

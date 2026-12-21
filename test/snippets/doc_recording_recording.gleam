@@ -1,8 +1,10 @@
-import dream_http_client/recording
+import dream_http_client/recording.{
+  type RecordedRequest, type RecordedResponse, type Recording, Recording,
+}
 
 pub fn pair(
-  recorded_request: recording.RecordedRequest,
-  recorded_response: recording.RecordedResponse,
-) -> recording.Recording {
-  recording.Recording(request: recorded_request, response: recorded_response)
+  recorded_request: RecordedRequest,
+  recorded_response: RecordedResponse,
+) -> Recording {
+  Recording(request: recorded_request, response: recorded_response)
 }

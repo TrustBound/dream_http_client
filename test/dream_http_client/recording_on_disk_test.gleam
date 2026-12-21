@@ -2,22 +2,29 @@
 //// recorder that starts on the same directory at once finds every
 //// recording, with no wait and no call to `recorder.stop`.
 
-import dream_http_client/client.{type SendError}
-import dream_http_client/matching
-import dream_http_client/recorder.{directory, key, mode, start}
+import dream_http_client/client.{
+  type ClientRequest, type SendError, RecordingFailed, RequestError,
+  TransportFailure, set_error_handler, start_stream, stream_yielder,
+}
+import dream_http_client/matching.{get_request_key}
+import dream_http_client/recorder.{
+  type Mode, type Recorder, type RecorderError, Playback, Record, SaveFailed,
+  directory, format_recorder_error, key, mode, new, start,
+}
+import dream_http_client/storage.{DirectoryCreateFailed}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/mock_server
-import fixtures/temp_directory
-import gleam/erlang/process
-import gleam/http
-import gleam/int
-import gleam/list
-import gleam/result
-import gleam/string
-import gleam/yielder
-import simplifile
+import fixtures/mock_server.{get}
+import fixtures/temp_directory.{path, root}
+import gleam/erlang/process.{new_subject, receive}
+import gleam/http.{Post}
+import gleam/int.{range, to_string}
+import gleam/list.{last, try_map}
+import gleam/result.{map, map_error, try}
+import gleam/string.{inspect}
+import gleam/yielder.{to_list}
+import simplifile.{Enotdir, create_directory_all, write}
 
 pub fn tests() -> TestSuite {
   describe("dream_http_client/recording on disk", [
@@ -30,7 +37,7 @@ pub fn tests() -> TestSuite {
 
           // Act
           let missed =
-            int.range(
+            range(
               from: first_attempt,
               to: 101,
               with: [],
@@ -38,7 +45,7 @@ pub fn tests() -> TestSuite {
                 case record_and_play(attempt) {
                   Ok([201, 201]) -> missed
                   other -> [
-                    int.to_string(attempt) <> ": " <> string.inspect(other),
+                    to_string(attempt) <> ": " <> inspect(other),
                     ..missed
                   ]
                 }
@@ -65,11 +72,7 @@ pub fn tests() -> TestSuite {
         value
         |> should
         |> be_equal(
-          Error(
-            client.RequestError(
-              client.Unexpected(raw: write_error("on_disk_send")),
-            ),
-          ),
+          Error(RequestError(RecordingFailed(write_error("on_disk_send")))),
         )
         |> or_fail_with("send gives the write error, not the response")
       }),
@@ -79,9 +82,9 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list()
-          |> list.last()
+          stream_yielder(request)
+          |> to_list()
+          |> last()
 
         // Assert
         value
@@ -89,9 +92,7 @@ pub fn tests() -> TestSuite {
         |> be_equal(
           Ok(
             Error(
-              client.TransportFailure(
-                client.Unexpected(raw: write_error("on_disk_yielder")),
-              ),
+              TransportFailure(RecordingFailed(write_error("on_disk_yielder"))),
             ),
           ),
         )
@@ -99,27 +100,22 @@ pub fn tests() -> TestSuite {
       }),
       it("start_stream gives the write error to on_stream_error", fn() {
         // Arrange
-        let errors = process.new_subject()
+        let errors = new_subject()
         let request =
           unwritable_request("on_disk_start_stream")
-          |> client.on_stream_error(fn(failure) {
-            process.send(errors, failure)
-          })
+          |> set_error_handler(fn(failure) { process.send(errors, failure) })
 
         // Act
-        let value =
-          client.start_stream(request)
-          |> result.map(fn(_handle) { process.receive(errors, 5000) })
+        let _handle = start_stream(request)
+        let value = receive(errors, 5000)
 
         // Assert
         value
         |> should
         |> be_equal(
           Ok(
-            Ok(
-              client.TransportFailure(
-                client.Unexpected(raw: write_error("on_disk_start_stream")),
-              ),
+            TransportFailure(
+              RecordingFailed(write_error("on_disk_start_stream")),
             ),
           ),
         )
@@ -131,76 +127,68 @@ pub fn tests() -> TestSuite {
 
 /// A GET with a record-mode recorder whose directory cannot be created:
 /// after the recorder starts, its parent becomes a file.
-fn unwritable_request(label: String) -> client.ClientRequest {
-  let parent = temp_directory.path(label)
+fn unwritable_request(label: String) -> ClientRequest {
+  let parent = path(label)
   let assert Ok(recorder_instance) =
-    recorder.new()
+    new()
     |> directory(parent <> "/recordings")
-    |> mode(recorder.Record)
+    |> mode(Record)
     |> start()
-  let assert Ok(Nil) = simplifile.create_directory_all(temp_directory.root)
-  let assert Ok(Nil) = simplifile.write(parent, "a file, not a directory")
-  mock_server.get("/text")
+  let assert Ok(Nil) = create_directory_all(root)
+  let assert Ok(Nil) = write(parent, "a file, not a directory")
+  get("/text")
   |> client.recorder(recorder_instance)
 }
 
-fn write_error(label: String) -> String {
-  "Failed to save recording: Failed to create directory "
-  <> temp_directory.path(label)
-  <> "/recordings: Enotdir"
+fn write_error(label: String) -> RecorderError {
+  SaveFailed(DirectoryCreateFailed(path(label) <> "/recordings", Enotdir))
 }
 
 /// Records two POSTs, then at once plays them back from a new playback
 /// recorder on the same directory. Gives the statuses of the playback.
 fn record_and_play(attempt: Int) -> Result(List(Int), String) {
-  let mocks_directory =
-    temp_directory.path("recording_on_disk_" <> int.to_string(attempt))
+  let mocks_directory = path("recording_on_disk_" <> to_string(attempt))
   let recorded =
-    start_recorder(mocks_directory, recorder.Record)
-    |> result.try(fn(recording_recorder) {
+    start_recorder(mocks_directory, Record)
+    |> map_error(format_recorder_error)
+    |> try(fn(recording_recorder) {
       send_both(recording_recorder)
-      |> result.map_error(string.inspect)
+      |> map_error(inspect)
     })
   recorded
-  |> result.try(fn(_recorded_statuses) {
-    start_recorder(mocks_directory, recorder.Playback)
+  |> try(fn(_recorded_statuses) {
+    start_recorder(mocks_directory, Playback)
+    |> map_error(format_recorder_error)
   })
-  |> result.try(fn(playback_recorder) {
+  |> try(fn(playback_recorder) {
     send_both(playback_recorder)
-    |> result.map_error(string.inspect)
+    |> map_error(inspect)
   })
 }
 
 fn start_recorder(
   mocks_directory: String,
-  recorder_mode: recorder.Mode,
-) -> Result(recorder.Recorder, String) {
-  recorder.new()
+  recorder_mode: Mode,
+) -> Result(Recorder, RecorderError) {
+  new()
   |> directory(mocks_directory)
   |> mode(recorder_mode)
-  |> key(matching.request_key(
-    method: True,
-    url: True,
-    headers: False,
-    body: True,
-  ))
+  |> key(get_request_key(_, method: True, url: True, headers: False, body: True))
   |> start()
 }
 
-fn send_both(
-  recorder_instance: recorder.Recorder,
-) -> Result(List(Int), SendError) {
+fn send_both(recorder_instance: Recorder) -> Result(List(Int), SendError) {
   ["first", "second"]
-  |> list.try_map(fn(body) { send_post(recorder_instance, body) })
+  |> try_map(fn(body) { send_post(recorder_instance, body) })
 }
 
 fn send_post(
-  recorder_instance: recorder.Recorder,
+  recorder_instance: Recorder,
   body: String,
 ) -> Result(Int, SendError) {
-  mock_server.request(http.Post, "/post")
+  mock_server.request(Post, "/post")
   |> client.body(body)
   |> client.recorder(recorder_instance)
   |> client.send()
-  |> result.map(fn(response) { response.status })
+  |> map(fn(response) { response.status })
 }

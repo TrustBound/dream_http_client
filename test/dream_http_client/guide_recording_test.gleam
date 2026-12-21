@@ -5,25 +5,31 @@
 //// guide shows. The output that the guide shows in a `text` block is a file
 //// in `test/outputs/`, and the tests compare it with the real output.
 
-import dream_http_client/client
-import dream_http_client/matching
+import dream_http_client/client.{
+  type ClientRequest, RequestError, host, new, query, scheme, send,
+  transport_error_to_string,
+}
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder
-import dream_http_client/recording.{BlockingResponse, RecordedRequest, Recording}
-import dream_http_client/storage
-import dream_mock_server/server
+import dream_http_client/recording.{
+  BlockingResponse, RecordedRequest, Recording, encode_recording_file,
+  parse_recording_file,
+}
+import dream_http_client/storage.{save_recordings}
+import dream_mock_server/server.{start, stop}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/output_file
-import fixtures/shown
+import fixtures/shown.{bits_list}
 import fixtures/temp_directory
-import gleam/http
-import gleam/json
-import gleam/list
+import gleam/http.{Get, Http, Https}
+import gleam/json.{to_string}
+import gleam/list.{length, map, sort, take}
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
-import simplifile
+import gleam/string.{compare, drop_end, inspect, join, replace, split}
+import simplifile.{create_directory_all, read_directory}
 import snippets/guide_recording_by_hand.{save_rate_limit_recording}
 import snippets/guide_recording_client.{fetch_text, start_recorder}
 import snippets/guide_recording_inspect.{recorded_statuses}
@@ -36,11 +42,11 @@ pub fn tests() -> TestSuite {
       it("record mode returns the live answer", fn() {
         // Arrange
         let recordings = temp_directory.path("guide_recording_step1")
-        let assert Ok(mock) = server.start(19_991)
+        let assert Ok(mock) = start(19_991)
 
         // Act
         let text = record_text(api(19_991), recordings)
-        server.stop(mock)
+        stop(mock)
 
         // Assert
         text
@@ -51,15 +57,15 @@ pub fn tests() -> TestSuite {
       it("the name of a recording file has the key hash", fn() {
         // Arrange
         let recordings = temp_directory.path("guide_recording_file_name")
-        let assert Ok(mock) = server.start(19_952)
+        let assert Ok(mock) = start(19_952)
 
         // Act
         let _text = record_text(api(19_952), recordings)
-        server.stop(mock)
+        stop(mock)
         let names =
-          simplifile.read_directory(recordings)
+          read_directory(recordings)
           |> result.unwrap([])
-          |> list.map(name_with_hash_names)
+          |> map(name_with_hash_names)
 
         // Assert
         output_file.lines(names)
@@ -76,9 +82,9 @@ pub fn tests() -> TestSuite {
 
         // Act
         let names =
-          simplifile.read_directory(recordings)
+          read_directory(recordings)
           |> result.map(fn(files) {
-            files |> list.map(name_without_hashes) |> list.sort(string.compare)
+            files |> map(name_without_hashes) |> sort(compare)
           })
 
         // Assert
@@ -95,9 +101,9 @@ pub fn tests() -> TestSuite {
         // Act
         let lines = [
           "play_back_text(api, \"test/recordings\")   -> "
-            <> string.inspect(play_back_text(api(19_993), recordings)),
+            <> inspect(play_back_text(api(19_993), recordings)),
           "fetch_text(api)                           -> "
-            <> string.inspect(fetch_text(api(19_993))),
+            <> inspect(fetch_text(api(19_993))),
         ]
 
         // Assert
@@ -115,8 +121,8 @@ pub fn tests() -> TestSuite {
         // Act
         let chunks = fetch_chunks(api(19_995) |> client.recorder(playback))
         let shown_chunks = case chunks {
-          Ok(data) -> "Ok(" <> shown.bits_list(data) <> ")"
-          Error(_) -> string.inspect(chunks)
+          Ok(data) -> "Ok(" <> bits_list(data) <> ")"
+          Error(_) -> inspect(chunks)
         }
 
         // Assert
@@ -138,13 +144,13 @@ pub fn tests() -> TestSuite {
           api(19_996)
           |> client.path("/json")
           |> client.recorder(playback)
-          |> client.send()
+          |> send()
           |> result.map(fn(response) { response.status })
 
         // Assert
         output_file.lines([
-          string.inspect(result)
-          |> string.replace(recordings, "test/recordings"),
+          inspect(result)
+          |> replace(recordings, "test/recordings"),
         ])
         |> should
         |> be_equal(output_file.read("guide_recording_no_recording"))
@@ -179,7 +185,7 @@ pub fn tests() -> TestSuite {
         let text =
           api(19_958)
           |> client.path("/text")
-          |> client.query("lang=en")
+          |> query("lang=en")
           |> client.recorder(playback)
           |> miss_text(recordings)
 
@@ -222,7 +228,7 @@ pub fn tests() -> TestSuite {
         content
         |> should
         |> be_equal(
-          Ok(string.drop_end(output_file.read("guide_recording_by_hand"), 1)),
+          Ok(drop_end(output_file.read("guide_recording_by_hand"), 1)),
         )
         |> or_fail_with("Expected the JSON of the recording")
       }),
@@ -269,10 +275,8 @@ pub fn tests() -> TestSuite {
 
         // Act
         let encoded =
-          recording.decode_recording_file(text)
-          |> result.map(fn(file) {
-            json.to_string(recording.encode_recording_file(file))
-          })
+          parse_recording_file(text)
+          |> result.map(fn(file) { to_string(encode_recording_file(file)) })
 
         // Assert
         encoded
@@ -288,19 +292,18 @@ pub fn tests() -> TestSuite {
             ..hand_recording(),
             request: RecordedRequest(..hand_recording().request, path: "/teams"),
           )
-        let key =
-          matching.request_key(
-            method: True,
-            url: True,
-            headers: False,
-            body: False,
-          )
+        let key = get_request_key(
+          _,
+          method: True,
+          url: True,
+          headers: False,
+          body: False,
+        )
 
         // Act
         let assert Ok(Nil) =
-          storage.save_recordings(recordings, [hand_recording(), second], key)
-        let count =
-          simplifile.read_directory(recordings) |> result.map(list.length)
+          save_recordings(recordings, [hand_recording(), second], key)
+        let count = read_directory(recordings) |> result.map(length)
 
         // Assert
         count
@@ -335,7 +338,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let assert Ok(Nil) = recorder.add_recording(recorder, hand_recording())
-        let count = list.length(recorder.get_recordings(recorder))
+        let count = length(recorder.get_recordings(recorder))
 
         // Assert
         count
@@ -346,12 +349,12 @@ pub fn tests() -> TestSuite {
       it("add_recording does nothing in playback mode", fn() {
         // Arrange
         let recordings = temp_directory.path("guide_recording_add_playback")
-        let assert Ok(Nil) = simplifile.create_directory_all(recordings)
+        let assert Ok(Nil) = create_directory_all(recordings)
         let assert Ok(playback) = start_recorder(recorder.Playback, recordings)
 
         // Act
         let assert Ok(Nil) = recorder.add_recording(playback, hand_recording())
-        let count = list.length(recorder.get_recordings(playback))
+        let count = length(recorder.get_recordings(playback))
 
         // Assert
         count
@@ -363,20 +366,20 @@ pub fn tests() -> TestSuite {
   ])
 }
 
-fn api(port: Int) -> client.ClientRequest {
-  client.new()
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
+fn api(port: Int) -> ClientRequest {
+  new()
+  |> scheme(Http)
+  |> host("localhost")
   |> client.port(port)
 }
 
 /// The text of the playback miss of a request, with `recordings` shown as
 /// `test/recordings`.
-fn miss_text(request: client.ClientRequest, recordings: String) -> String {
-  case client.send(request) {
-    Error(client.RequestError(error: error)) ->
-      client.transport_error_to_string(error)
-      |> string.replace(recordings, "test/recordings")
+fn miss_text(request: ClientRequest, recordings: String) -> String {
+  case send(request) {
+    Error(RequestError(error: error)) ->
+      transport_error_to_string(error)
+      |> replace(recordings, "test/recordings")
     _ -> "The request did not miss"
   }
 }
@@ -384,12 +387,12 @@ fn miss_text(request: client.ClientRequest, recordings: String) -> String {
 /// Records /text and /stream/fast from a mock server on `port`, then stops
 /// the server.
 fn record_text_and_stream(recordings: String, port: Int) -> Nil {
-  let assert Ok(mock) = server.start(port)
+  let assert Ok(mock) = start(port)
   let assert Ok(recorder) = start_recorder(recorder.Record, recordings)
   let _text = fetch_text(api(port) |> client.recorder(recorder))
   let _chunks = fetch_chunks(api(port) |> client.recorder(recorder))
   let assert Ok(Nil) = recorder.stop(recorder)
-  server.stop(mock)
+  stop(mock)
 }
 
 /// A file name with the name of its hash in place of the hash.
@@ -399,17 +402,17 @@ fn name_with_hash_names(file: String) -> String {
 
 /// A file name without its key hash and its extension.
 fn name_without_hashes(file: String) -> String {
-  let parts = string.split(file, "_")
+  let parts = split(file, "_")
   parts
-  |> list.take(list.length(parts) - 1)
-  |> string.join("_")
+  |> take(length(parts) - 1)
+  |> join("_")
 }
 
 fn hand_recording() -> recording.Recording {
   Recording(
     request: RecordedRequest(
-      method: http.Get,
-      scheme: http.Https,
+      method: Get,
+      scheme: Https,
       host: "api.example.com",
       port: None,
       path: "/users",

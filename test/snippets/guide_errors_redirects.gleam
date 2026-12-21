@@ -2,21 +2,23 @@
 ////
 //// Reads where a redirect points, instead of following it.
 
-import dream_http_client/client.{type ClientRequest, auto_redirect, path, send}
-import gleam/list
-import gleam/result
+import dream_http_client/client.{
+  type ClientRequest, path, send, set_auto_redirect,
+}
+import gleam/list.{find}
+import gleam/result.{map, replace_error, try}
 
 pub fn redirect_target(
   api: ClientRequest,
   from: String,
 ) -> Result(String, Nil) {
-  use response <- result.try(
+  use response <- try(
     api
     |> path(from)
-    |> auto_redirect(False)
+    |> set_auto_redirect(False)
     |> send()
-    |> result.replace_error(Nil),
+    |> replace_error(Nil),
   )
-  list.find(response.headers, fn(header) { header.name == "location" })
-  |> result.map(fn(header) { header.value })
+  find(response.headers, fn(header) { header.name == "location" })
+  |> map(fn(header) { header.value })
 }

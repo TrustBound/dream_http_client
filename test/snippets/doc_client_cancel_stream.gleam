@@ -1,17 +1,18 @@
-import dream_http_client/client
-import gleam/erlang/process
-import gleam/http
-import gleam/result
+import dream_http_client/client.{
+  host, new, path, port, scheme, start_inbox_stream, stop_stream,
+}
+import gleam/erlang/process.{new_subject}
+import gleam/http.{Http}
 
-pub fn start_then_cancel() -> Result(Nil, String) {
-  let inbox = process.new_subject()
+pub fn start_then_cancel() -> Nil {
+  let inbox = new_subject()
   let request =
-    client.new()
-    |> client.scheme(http.Http)
-    |> client.host("localhost")
-    |> client.port(9876)
-    |> client.path("/stream/fast")
-  use request_id <- result.map(client.stream_to(request, inbox))
+    new()
+    |> scheme(Http)
+    |> host("localhost")
+    |> port(9876)
+    |> path("/stream/fast")
+  let request_id = start_inbox_stream(request, inbox)
   // Later: no message of this stream comes after the cancel
-  client.cancel_stream(request_id)
+  stop_stream(request_id)
 }

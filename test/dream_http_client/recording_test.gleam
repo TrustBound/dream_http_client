@@ -1,14 +1,21 @@
-import dream_http_client/recording
+import dream_http_client/recording.{
+  BlockingResponse, Chunk, RecordedRequest, Recording, RecordingFile,
+  StreamingResponse, encode_recording_file, format_json_error,
+  parse_recording_file,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/recorded
-import gleam/http
-import gleam/json
+import fixtures/recorded.{text_request}
+import gleam/http.{
+  Connect, Delete, Get, Head, Http, Https, Options, Other, Patch, Post, Put,
+  Trace,
+}
+import gleam/json.{to_string}
 import gleam/list
 import gleam/option.{None, Some}
-import gleam/result
-import gleam/string
+import gleam/result.{map_error}
+import gleam/string.{contains}
 
 pub fn tests() -> TestSuite {
   describe("dream_http_client/recording", [
@@ -16,11 +23,11 @@ pub fn tests() -> TestSuite {
       it("encodes a blocking entry", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Get,
-                scheme: http.Https,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Get,
+                scheme: Https,
                 host: "api.example.com",
                 port: None,
                 path: "/users",
@@ -28,7 +35,7 @@ pub fn tests() -> TestSuite {
                 headers: [],
                 body: <<>>,
               ),
-              response: recording.BlockingResponse(
+              response: BlockingResponse(
                 status: 200,
                 headers: [#("Content-Type", "application/json")],
                 body: <<"{\"users\": []}">>,
@@ -37,7 +44,7 @@ pub fn tests() -> TestSuite {
           ])
 
         // Act
-        let encoded = recording.encode_recording_file(file) |> json.to_string
+        let encoded = encode_recording_file(file) |> to_string
 
         // Assert
         encoded
@@ -50,11 +57,11 @@ pub fn tests() -> TestSuite {
       it("encodes a streaming entry with text and binary chunks", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Other("purge"),
-                scheme: http.Http,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Other("purge"),
+                scheme: Http,
                 host: "localhost",
                 port: Some(8080),
                 path: "/stream",
@@ -62,19 +69,15 @@ pub fn tests() -> TestSuite {
                 headers: [#("Accept", "text/event-stream")],
                 body: <<>>,
               ),
-              response: recording.StreamingResponse(
-                status: 200,
-                headers: [],
-                chunks: [
-                  recording.Chunk(data: <<"chunk1">>, delay_ms: 50),
-                  recording.Chunk(data: <<255, 0>>, delay_ms: 10),
-                ],
-              ),
+              response: StreamingResponse(status: 200, headers: [], chunks: [
+                Chunk(data: <<"chunk1">>, delay_ms: 50),
+                Chunk(data: <<255, 0>>, delay_ms: 10),
+              ]),
             ),
           ])
 
         // Act
-        let encoded = recording.encode_recording_file(file) |> json.to_string
+        let encoded = encode_recording_file(file) |> to_string
 
         // Assert
         encoded
@@ -86,10 +89,10 @@ pub fn tests() -> TestSuite {
       }),
       it("encodes an empty file", fn() {
         // Arrange
-        let file = recording.RecordingFile(version: "1.0", entries: [])
+        let file = RecordingFile(version: "1.0", entries: [])
 
         // Act
-        let encoded = recording.encode_recording_file(file) |> json.to_string
+        let encoded = encode_recording_file(file) |> to_string
 
         // Assert
         encoded
@@ -105,18 +108,18 @@ pub fn tests() -> TestSuite {
           "{\"version\":\"1.0\",\"entries\":[{\"request\":{\"method\":\"GET\",\"scheme\":\"https\",\"host\":\"api.example.com\",\"port\":null,\"path\":\"/users\",\"query\":null,\"headers\":[],\"body\":\"\"},\"response\":{\"mode\":\"blocking\",\"status\":200,\"headers\":[],\"body\":\"{\\\"users\\\": []}\"}}]}"
 
         // Act
-        let decoded = recording.decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
         |> should
         |> be_equal(
           Ok(
-            recording.RecordingFile(version: "1.0", entries: [
-              recording.Recording(
-                request: recording.RecordedRequest(
-                  method: http.Get,
-                  scheme: http.Https,
+            RecordingFile(version: "1.0", entries: [
+              Recording(
+                request: RecordedRequest(
+                  method: Get,
+                  scheme: Https,
                   host: "api.example.com",
                   port: None,
                   path: "/users",
@@ -124,11 +127,9 @@ pub fn tests() -> TestSuite {
                   headers: [],
                   body: <<>>,
                 ),
-                response: recording.BlockingResponse(
-                  status: 200,
-                  headers: [],
-                  body: <<"{\"users\": []}">>,
-                ),
+                response: BlockingResponse(status: 200, headers: [], body: <<
+                  "{\"users\": []}",
+                >>),
               ),
             ]),
           ),
@@ -141,18 +142,18 @@ pub fn tests() -> TestSuite {
           "{\"version\":\"1.0\",\"entries\":[{\"request\":{\"method\":\"GET\",\"scheme\":\"https\",\"host\":\"api.example.com\",\"port\":null,\"path\":\"/stream\",\"query\":null,\"headers\":[],\"body\":\"\"},\"response\":{\"mode\":\"streaming\",\"status\":200,\"headers\":[],\"chunks\":[{\"data\":\"chunk1\",\"delay_ms\":50},{\"data\":\"/wA=\",\"data_encoding\":\"base64\",\"delay_ms\":10}]}}]}"
 
         // Act
-        let decoded = recording.decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
         |> should
         |> be_equal(
           Ok(
-            recording.RecordingFile(version: "1.0", entries: [
-              recording.Recording(
-                request: recording.RecordedRequest(
-                  method: http.Get,
-                  scheme: http.Https,
+            RecordingFile(version: "1.0", entries: [
+              Recording(
+                request: RecordedRequest(
+                  method: Get,
+                  scheme: Https,
                   host: "api.example.com",
                   port: None,
                   path: "/stream",
@@ -160,14 +161,10 @@ pub fn tests() -> TestSuite {
                   headers: [],
                   body: <<>>,
                 ),
-                response: recording.StreamingResponse(
-                  status: 200,
-                  headers: [],
-                  chunks: [
-                    recording.Chunk(data: <<"chunk1">>, delay_ms: 50),
-                    recording.Chunk(data: <<255, 0>>, delay_ms: 10),
-                  ],
-                ),
+                response: StreamingResponse(status: 200, headers: [], chunks: [
+                  Chunk(data: <<"chunk1">>, delay_ms: 50),
+                  Chunk(data: <<255, 0>>, delay_ms: 10),
+                ]),
               ),
             ]),
           ),
@@ -181,7 +178,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let decoded =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(entry) { entry.response })
           })
@@ -191,12 +188,12 @@ pub fn tests() -> TestSuite {
         |> should
         |> be_equal(
           Ok([
-            recording.StreamingResponse(
+            StreamingResponse(
               status: 500,
               headers: [#("content-type", "text/plain")],
               chunks: [
-                recording.Chunk(data: <<"server ">>, delay_ms: 0),
-                recording.Chunk(data: <<"error">>, delay_ms: 20),
+                Chunk(data: <<"server ">>, delay_ms: 0),
+                Chunk(data: <<"error">>, delay_ms: 20),
               ],
             ),
           ]),
@@ -208,12 +205,12 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":\"1.0\",\"entries\":[]}"
 
         // Act
-        let decoded = recording.decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
         |> should
-        |> be_equal(Ok(recording.RecordingFile(version: "1.0", entries: [])))
+        |> be_equal(Ok(RecordingFile(version: "1.0", entries: [])))
         |> or_fail_with("An empty entry list should decode")
       }),
       it("returns an error for text that is not JSON", fn() {
@@ -221,10 +218,11 @@ pub fn tests() -> TestSuite {
         let text = "{invalid json}"
 
         // Act
-        let decoded = recording.decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Unexpected byte: 0x69"))
         |> or_fail_with("Invalid JSON should give the unexpected byte")
@@ -234,10 +232,11 @@ pub fn tests() -> TestSuite {
         let text = "\"\\uZZZZ\""
 
         // Act
-        let decoded = recording.decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Unexpected sequence: \\uZZZZ"))
         |> or_fail_with("A bad escape should give the unexpected sequence")
@@ -247,10 +246,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":"
 
         // Act
-        let decoded = recording.decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Unexpected end of JSON input"))
         |> or_fail_with("Truncated JSON should give unexpected end")
@@ -260,10 +260,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":\"1.0\"}"
 
         // Act
-        let decoded = recording.decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Expected Field, found Nothing at entries"))
         |> or_fail_with("A missing entries field should be named")
@@ -273,10 +274,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":null,\"entries\":[]}"
 
         // Act
-        let decoded = recording.decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Expected String, found Nil at version"))
         |> or_fail_with("A null version should be named")
@@ -286,10 +288,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"entries\":[]}"
 
         // Act
-        let decoded = recording.decode_recording_file(text)
+        let decoded = parse_recording_file(text)
 
         // Assert
         decoded
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Expected Field, found Nothing at version"))
         |> or_fail_with("A missing version should be named")
@@ -299,11 +302,11 @@ pub fn tests() -> TestSuite {
       it("encodes the PUT method", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Put,
-                scheme: http.Https,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Put,
+                scheme: Https,
                 host: "h",
                 port: None,
                 path: "/",
@@ -311,16 +314,12 @@ pub fn tests() -> TestSuite {
                 headers: [],
                 body: <<>>,
               ),
-              response: recording.BlockingResponse(
-                status: 200,
-                headers: [],
-                body: <<>>,
-              ),
+              response: BlockingResponse(status: 200, headers: [], body: <<>>),
             ),
           ])
 
         // Act
-        let value = recording.encode_recording_file(file) |> json.to_string
+        let value = encode_recording_file(file) |> to_string
 
         // Assert
         value
@@ -333,11 +332,11 @@ pub fn tests() -> TestSuite {
       it("encodes the DELETE method", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Delete,
-                scheme: http.Https,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Delete,
+                scheme: Https,
                 host: "h",
                 port: None,
                 path: "/",
@@ -345,16 +344,12 @@ pub fn tests() -> TestSuite {
                 headers: [],
                 body: <<>>,
               ),
-              response: recording.BlockingResponse(
-                status: 200,
-                headers: [],
-                body: <<>>,
-              ),
+              response: BlockingResponse(status: 200, headers: [], body: <<>>),
             ),
           ])
 
         // Act
-        let value = recording.encode_recording_file(file) |> json.to_string
+        let value = encode_recording_file(file) |> to_string
 
         // Assert
         value
@@ -367,11 +362,11 @@ pub fn tests() -> TestSuite {
       it("encodes the PATCH method", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Patch,
-                scheme: http.Https,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Patch,
+                scheme: Https,
                 host: "h",
                 port: None,
                 path: "/",
@@ -379,16 +374,12 @@ pub fn tests() -> TestSuite {
                 headers: [],
                 body: <<>>,
               ),
-              response: recording.BlockingResponse(
-                status: 200,
-                headers: [],
-                body: <<>>,
-              ),
+              response: BlockingResponse(status: 200, headers: [], body: <<>>),
             ),
           ])
 
         // Act
-        let value = recording.encode_recording_file(file) |> json.to_string
+        let value = encode_recording_file(file) |> to_string
 
         // Assert
         value
@@ -401,11 +392,11 @@ pub fn tests() -> TestSuite {
       it("encodes the HEAD method", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Head,
-                scheme: http.Https,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Head,
+                scheme: Https,
                 host: "h",
                 port: None,
                 path: "/",
@@ -413,16 +404,12 @@ pub fn tests() -> TestSuite {
                 headers: [],
                 body: <<>>,
               ),
-              response: recording.BlockingResponse(
-                status: 200,
-                headers: [],
-                body: <<>>,
-              ),
+              response: BlockingResponse(status: 200, headers: [], body: <<>>),
             ),
           ])
 
         // Act
-        let value = recording.encode_recording_file(file) |> json.to_string
+        let value = encode_recording_file(file) |> to_string
 
         // Assert
         value
@@ -435,11 +422,11 @@ pub fn tests() -> TestSuite {
       it("encodes the OPTIONS method", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Options,
-                scheme: http.Https,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Options,
+                scheme: Https,
                 host: "h",
                 port: None,
                 path: "/",
@@ -447,16 +434,12 @@ pub fn tests() -> TestSuite {
                 headers: [],
                 body: <<>>,
               ),
-              response: recording.BlockingResponse(
-                status: 200,
-                headers: [],
-                body: <<>>,
-              ),
+              response: BlockingResponse(status: 200, headers: [], body: <<>>),
             ),
           ])
 
         // Act
-        let value = recording.encode_recording_file(file) |> json.to_string
+        let value = encode_recording_file(file) |> to_string
 
         // Assert
         value
@@ -469,11 +452,11 @@ pub fn tests() -> TestSuite {
       it("encodes the TRACE method", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Trace,
-                scheme: http.Https,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Trace,
+                scheme: Https,
                 host: "h",
                 port: None,
                 path: "/",
@@ -481,16 +464,12 @@ pub fn tests() -> TestSuite {
                 headers: [],
                 body: <<>>,
               ),
-              response: recording.BlockingResponse(
-                status: 200,
-                headers: [],
-                body: <<>>,
-              ),
+              response: BlockingResponse(status: 200, headers: [], body: <<>>),
             ),
           ])
 
         // Act
-        let value = recording.encode_recording_file(file) |> json.to_string
+        let value = encode_recording_file(file) |> to_string
 
         // Assert
         value
@@ -503,11 +482,11 @@ pub fn tests() -> TestSuite {
       it("encodes the CONNECT method", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Connect,
-                scheme: http.Https,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Connect,
+                scheme: Https,
                 host: "h",
                 port: None,
                 path: "/",
@@ -515,16 +494,12 @@ pub fn tests() -> TestSuite {
                 headers: [],
                 body: <<>>,
               ),
-              response: recording.BlockingResponse(
-                status: 200,
-                headers: [],
-                body: <<>>,
-              ),
+              response: BlockingResponse(status: 200, headers: [], body: <<>>),
             ),
           ])
 
         // Act
-        let value = recording.encode_recording_file(file) |> json.to_string
+        let value = encode_recording_file(file) |> to_string
 
         // Assert
         value
@@ -541,7 +516,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -549,7 +524,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Get]))
+        |> be_equal(Ok([Get]))
         |> or_fail_with("get should decode")
       }),
       it("decodes the method post", fn() {
@@ -559,7 +534,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -567,7 +542,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Post]))
+        |> be_equal(Ok([Post]))
         |> or_fail_with("post should decode")
       }),
       it("decodes the method put", fn() {
@@ -577,7 +552,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -585,7 +560,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Put]))
+        |> be_equal(Ok([Put]))
         |> or_fail_with("put should decode")
       }),
       it("decodes the method delete", fn() {
@@ -595,7 +570,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -603,7 +578,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Delete]))
+        |> be_equal(Ok([Delete]))
         |> or_fail_with("delete should decode")
       }),
       it("decodes the method patch", fn() {
@@ -613,7 +588,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -621,7 +596,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Patch]))
+        |> be_equal(Ok([Patch]))
         |> or_fail_with("patch should decode")
       }),
       it("decodes the method head", fn() {
@@ -631,7 +606,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -639,7 +614,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Head]))
+        |> be_equal(Ok([Head]))
         |> or_fail_with("head should decode")
       }),
       it("decodes the method options", fn() {
@@ -649,7 +624,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -657,7 +632,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Options]))
+        |> be_equal(Ok([Options]))
         |> or_fail_with("options should decode")
       }),
       it("decodes the method trace", fn() {
@@ -667,7 +642,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -675,7 +650,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Trace]))
+        |> be_equal(Ok([Trace]))
         |> or_fail_with("trace should decode")
       }),
       it("decodes the method connect", fn() {
@@ -685,7 +660,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -693,7 +668,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Connect]))
+        |> be_equal(Ok([Connect]))
         |> or_fail_with("connect should decode")
       }),
       it("decodes the method PURGE", fn() {
@@ -703,7 +678,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.method })
           })
@@ -711,7 +686,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Other("PURGE")]))
+        |> be_equal(Ok([Other("PURGE")]))
         |> or_fail_with("PURGE should decode")
       }),
       it("decodes an unknown scheme as http", fn() {
@@ -721,7 +696,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.scheme })
           })
@@ -729,7 +704,7 @@ pub fn tests() -> TestSuite {
         // Assert
         value
         |> should
-        |> be_equal(Ok([http.Http]))
+        |> be_equal(Ok([Http]))
         |> or_fail_with("An unknown scheme should fall back to http")
       }),
       it("decodes an unknown response mode as blocking", fn() {
@@ -739,7 +714,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.response })
           })
@@ -749,7 +724,7 @@ pub fn tests() -> TestSuite {
         |> should
         |> be_equal(
           Ok([
-            recording.BlockingResponse(status: 201, headers: [], body: <<"b">>),
+            BlockingResponse(status: 201, headers: [], body: <<"b">>),
           ]),
         )
         |> or_fail_with("An unknown mode should decode as blocking")
@@ -757,22 +732,21 @@ pub fn tests() -> TestSuite {
       it("encodes a response body that is not UTF-8 as base64", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recording.BlockingResponse(
-                status: 200,
-                headers: [],
-                body: <<255, 0>>,
-              ),
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: text_request(),
+              response: BlockingResponse(status: 200, headers: [], body: <<
+                255,
+                0,
+              >>),
             ),
           ])
 
         // Act
         let value =
-          recording.encode_recording_file(file)
-          |> json.to_string
-          |> string.contains("\"body\":\"/wA=\",\"body_encoding\":\"base64\"")
+          encode_recording_file(file)
+          |> to_string
+          |> contains("\"body\":\"/wA=\",\"body_encoding\":\"base64\"")
 
         // Assert
         value
@@ -787,12 +761,12 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) {
               case e.response {
-                recording.BlockingResponse(_status, _headers, body) -> body
-                recording.StreamingResponse(_status, _headers, _chunks) -> <<>>
+                BlockingResponse(_status, _headers, body) -> body
+                StreamingResponse(_status, _headers, _chunks) -> <<>>
               }
             })
           })
@@ -810,7 +784,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.body })
           })
@@ -828,7 +802,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.request.body })
           })
@@ -846,7 +820,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
+          parse_recording_file(text)
           |> result.map(fn(file) {
             list.map(file.entries, fn(e) { e.response })
           })
@@ -856,8 +830,8 @@ pub fn tests() -> TestSuite {
         |> should
         |> be_equal(
           Ok([
-            recording.StreamingResponse(status: 200, headers: [], chunks: [
-              recording.Chunk(data: <<"!!!">>, delay_ms: 1),
+            StreamingResponse(status: 200, headers: [], chunks: [
+              Chunk(data: <<"!!!">>, delay_ms: 1),
             ]),
           ]),
         )
@@ -870,10 +844,8 @@ pub fn tests() -> TestSuite {
 
         // Act
         let value =
-          recording.decode_recording_file(text)
-          |> result.map(fn(file) {
-            recording.encode_recording_file(file) |> json.to_string
-          })
+          parse_recording_file(text)
+          |> result.map(fn(file) { encode_recording_file(file) |> to_string })
 
         // Assert
         value
@@ -888,10 +860,11 @@ pub fn tests() -> TestSuite {
         let text = "{\"version\":\"\\x\"}"
 
         // Act
-        let value = recording.decode_recording_file(text)
+        let value = parse_recording_file(text)
 
         // Assert
         value
+        |> map_error(format_json_error)
         |> should
         |> be_equal(Error("Unexpected byte: 0x78"))
         |> or_fail_with("A bad escape should be named")
@@ -901,11 +874,11 @@ pub fn tests() -> TestSuite {
       it("decodes what it encodes", fn() {
         // Arrange
         let file =
-          recording.RecordingFile(version: "1.0", entries: [
-            recording.Recording(
-              request: recording.RecordedRequest(
-                method: http.Post,
-                scheme: http.Http,
+          RecordingFile(version: "1.0", entries: [
+            Recording(
+              request: RecordedRequest(
+                method: Post,
+                scheme: Http,
                 host: "localhost",
                 port: Some(8080),
                 path: "/api/data",
@@ -913,7 +886,7 @@ pub fn tests() -> TestSuite {
                 headers: [#("Authorization", "Bearer token")],
                 body: <<"{\"data\": \"test\"}">>,
               ),
-              response: recording.BlockingResponse(
+              response: BlockingResponse(
                 status: 201,
                 headers: [#("Content-Type", "application/json")],
                 body: <<"{\"id\": 123}">>,
@@ -923,9 +896,9 @@ pub fn tests() -> TestSuite {
 
         // Act
         let decoded =
-          recording.encode_recording_file(file)
-          |> json.to_string
-          |> recording.decode_recording_file
+          encode_recording_file(file)
+          |> to_string
+          |> parse_recording_file
 
         // Assert
         decoded

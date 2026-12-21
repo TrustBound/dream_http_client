@@ -1,17 +1,21 @@
-import dream_http_client/recorder.{directory, mode, start}
-import gleam/result
+import dream_http_client/recorder.{
+  type RecorderError, Record, directory, mode, new, start, stop,
+}
+import gleam/result.{try}
 
-pub fn start_and_stop(mocks_directory: String) -> Result(String, String) {
-  use rec <- result.try(
-    recorder.new()
+pub fn start_and_stop(
+  mocks_directory: String,
+) -> Result(String, RecorderError) {
+  use rec <- try(
+    new()
     |> directory(mocks_directory)
-    |> mode(recorder.Record)
+    |> mode(Record)
     |> start(),
   )
 
   // Cleanup (optional: the recordings are already saved)
-  case recorder.stop(rec) {
+  case stop(rec) {
     Ok(_) -> Ok("Recorder stopped")
-    Error(reason) -> Error("Failed to stop: " <> reason)
+    Error(reason) -> Error(reason)
   }
 }

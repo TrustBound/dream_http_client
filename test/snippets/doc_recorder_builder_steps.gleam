@@ -1,36 +1,39 @@
-import dream_http_client/matching
+import dream_http_client/matching.{get_request_key}
 import dream_http_client/recorder.{
-  directory, key, mode, request_transformer, response_transformer,
+  type RecorderBuilder, Record, directory, key, mode, new,
+  set_request_transformer, set_response_transformer,
 }
-import dream_http_client/recording
+import dream_http_client/recording.{
+  type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
+  StreamingResponse,
+}
 
-pub fn drop_headers(
-  request: recording.RecordedRequest,
-) -> recording.RecordedRequest {
-  recording.RecordedRequest(..request, headers: [])
+pub fn drop_headers(request: RecordedRequest) -> RecordedRequest {
+  RecordedRequest(..request, headers: [])
 }
 
 pub fn drop_body(
-  _request: recording.RecordedRequest,
-  response: recording.RecordedResponse,
-) -> recording.RecordedResponse {
+  _request: RecordedRequest,
+  response: RecordedResponse,
+) -> RecordedResponse {
   case response {
-    recording.BlockingResponse(status, headers, _body) ->
-      recording.BlockingResponse(status: status, headers: headers, body: <<>>)
-    recording.StreamingResponse(..) -> response
+    BlockingResponse(status, headers, _body) ->
+      BlockingResponse(status: status, headers: headers, body: <<>>)
+    StreamingResponse(..) -> response
   }
 }
 
-pub fn record_builder(mocks_directory: String) -> recorder.RecorderBuilder {
-  recorder.new()
+pub fn record_builder(mocks_directory: String) -> RecorderBuilder {
+  new()
   |> directory(mocks_directory)
-  |> mode(recorder.Record)
-  |> key(matching.request_key(
+  |> mode(Record)
+  |> key(get_request_key(
+    _,
     method: True,
     url: True,
     headers: False,
     body: False,
   ))
-  |> request_transformer(drop_headers)
-  |> response_transformer(drop_body)
+  |> set_request_transformer(drop_headers)
+  |> set_response_transformer(drop_body)
 }

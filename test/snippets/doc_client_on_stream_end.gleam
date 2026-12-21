@@ -1,17 +1,16 @@
-import dream_http_client/client
-import gleam/erlang/process.{type Subject}
-import gleam/http
+import dream_http_client/client.{
+  type StreamHandle, host, new, path, port, scheme, set_end_handler,
+  start_stream,
+}
+import gleam/erlang/process.{type Subject, send}
+import gleam/http.{Http}
 
-pub fn report_end(
-  reply_to: Subject(String),
-) -> Result(client.StreamHandle, String) {
-  client.new()
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
-  |> client.port(9876)
-  |> client.path("/stream/fast")
-  |> client.on_stream_end(fn(_headers) {
-    process.send(reply_to, "Stream completed")
-  })
-  |> client.start_stream()
+pub fn report_end(reply_to: Subject(String)) -> StreamHandle {
+  new()
+  |> scheme(Http)
+  |> host("localhost")
+  |> port(9876)
+  |> path("/stream/fast")
+  |> set_end_handler(fn(_headers) { send(reply_to, "Stream completed") })
+  |> start_stream()
 }

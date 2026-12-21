@@ -1,26 +1,24 @@
-import dream_http_client/client
-import gleam/erlang/process.{type Subject}
-import gleam/http
-import gleam/int
+import dream_http_client/client.{
+  type StreamHandle, HttpFailure, TransportFailure, host, new, path, port,
+  scheme, set_error_handler, start_stream, transport_error_to_string,
+}
+import gleam/erlang/process.{type Subject, send}
+import gleam/http.{Http}
+import gleam/int.{to_string}
 
-pub fn report_failure(
-  reply_to: Subject(String),
-) -> Result(client.StreamHandle, String) {
-  client.new()
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
-  |> client.port(9876)
-  |> client.path("/status/500")
-  |> client.on_stream_error(fn(failure) {
+pub fn report_failure(reply_to: Subject(String)) -> StreamHandle {
+  new()
+  |> scheme(Http)
+  |> host("localhost")
+  |> port(9876)
+  |> path("/status/500")
+  |> set_error_handler(fn(failure) {
     case failure {
-      client.HttpFailure(response: response) ->
-        process.send(reply_to, "HTTP " <> int.to_string(response.status))
-      client.TransportFailure(error: error) ->
-        process.send(
-          reply_to,
-          "Transport: " <> client.transport_error_to_string(error),
-        )
+      HttpFailure(response: response) ->
+        send(reply_to, "HTTP " <> to_string(response.status))
+      TransportFailure(error: error) ->
+        send(reply_to, "Transport: " <> transport_error_to_string(error))
     }
   })
-  |> client.start_stream()
+  |> start_stream()
 }

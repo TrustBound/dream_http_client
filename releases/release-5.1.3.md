@@ -10,6 +10,10 @@ No API changes.
 
 ---
 
+## Key Highlights
+
+The OTP application manages the lifetime of the stream table.
+
 ## Bug Fix: ETS table ownership causes silent stream process crashes
 
 ### The problem
@@ -122,3 +126,23 @@ for its `ranch_server` ETS table.
   tests for the new architecture
 - `modules/http_client/test/ets_table_ownership_ffi.erl` — Simplified FFI
   helpers for ETS introspection
+
+## What's New
+
+New streams can use the shared table after the process that started the first stream exits.
+
+## Testing
+
+Seven new tests cover ownership and streaming, bringing the suite to 192 tests.
+
+## Upgrading
+
+Update the dependency to 5.1.3, refresh the lock file and rerun your HTTP and streaming tests.
+
+## Documentation
+
+[API documentation for 5.1.3](https://hexdocs.pm/dream_http_client/5.1.3/)
+
+## Community
+
+[Report a reproducible issue](https://github.com/TrustBound/dream_http_client/issues) with the client and OTP versions.

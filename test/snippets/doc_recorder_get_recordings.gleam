@@ -1,30 +1,33 @@
-import dream_http_client/client
-import dream_http_client/recorder.{directory, mode, start}
-import gleam/http
-import gleam/int
-import gleam/list
-import gleam/result
-import gleam/string
+import dream_http_client/client.{host, path, port, scheme, send}
+import dream_http_client/recorder.{
+  Record, directory, format_recorder_error, get_recordings, mode, start,
+}
+import gleam/http.{Http}
+import gleam/int.{to_string}
+import gleam/list.{length}
+import gleam/result.{map, map_error, try}
+import gleam/string.{inspect}
 
 pub fn count_captured(mocks_directory: String) -> Result(String, String) {
-  use rec <- result.try(
+  use rec <- try(
     recorder.new()
     |> directory(mocks_directory)
-    |> mode(recorder.Record)
-    |> start(),
+    |> mode(Record)
+    |> start()
+    |> map_error(format_recorder_error),
   )
 
-  use _response <- result.map(
+  use _response <- map(
     client.new()
-    |> client.scheme(http.Http)
-    |> client.host("localhost")
-    |> client.port(9876)
-    |> client.path("/text")
+    |> scheme(Http)
+    |> host("localhost")
+    |> port(9876)
+    |> path("/text")
     |> client.recorder(rec)
-    |> client.send()
-    |> result.map_error(string.inspect),
+    |> send()
+    |> map_error(inspect),
   )
 
-  let recordings = recorder.get_recordings(rec)
-  "Captured " <> int.to_string(list.length(recordings)) <> " recordings"
+  let recordings = get_recordings(rec)
+  "Captured " <> to_string(length(recordings)) <> " recordings"
 }

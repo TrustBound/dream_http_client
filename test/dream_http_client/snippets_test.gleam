@@ -7,20 +7,19 @@
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import gleam/result
-import snippets/blocking_send
-import snippets/protocols_config
-import snippets/stream_messages_basic
-import snippets/stream_to_actor
-import snippets/stream_yielder_basic
+import gleam/result.{map}
+import snippets/blocking_send.{fetch_text}
+import snippets/protocols_config.{h2c_request}
+import snippets/stream_messages_basic.{stream_and_print}
+import snippets/stream_to_actor.{download_body}
+import snippets/stream_yielder_basic.{count_stream_bytes}
 
 pub fn tests() -> TestSuite {
   describe("snippets", [
     group("doc comments and release notes", [
       it("Protocols: h2c_request returns the body over HTTP/2", fn() {
         // Act
-        let value =
-          protocols_config.h2c_request() |> result.map(fn(r) { r.body })
+        let value = h2c_request() |> map(fn(r) { r.body })
 
         // Assert
         value
@@ -30,7 +29,7 @@ pub fn tests() -> TestSuite {
       }),
       it("Blocking: fetch_text returns the body", fn() {
         // Act
-        let value = blocking_send.fetch_text()
+        let value = fetch_text()
 
         // Assert
         value
@@ -40,7 +39,7 @@ pub fn tests() -> TestSuite {
       }),
       it("Yielder streaming: count_stream_bytes counts all ten chunks", fn() {
         // Act
-        let value = stream_yielder_basic.count_stream_bytes()
+        let value = count_stream_bytes()
 
         // Assert
         value
@@ -50,17 +49,17 @@ pub fn tests() -> TestSuite {
       }),
       it("Process streaming: stream_and_print completes", fn() {
         // Act
-        let value = stream_messages_basic.stream_and_print()
+        let value = stream_and_print()
 
         // Assert
         value
         |> should
-        |> be_equal(Ok(Nil))
+        |> be_equal(Nil)
         |> or_fail_with("stream_and_print should complete")
       }),
       it("Message streaming: download_body returns the whole body", fn() {
         // Act
-        let value = stream_to_actor.download_body()
+        let value = download_body()
 
         // Assert
         value

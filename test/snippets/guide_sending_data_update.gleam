@@ -6,44 +6,38 @@ import dream_http_client/client.{
   type ClientRequest, type HttpResponse, type SendError, add_header, body,
   method, path, send,
 }
-import gleam/http
-import gleam/json
+import gleam/http.{type Method, Delete, Patch, Put}
+import gleam/json.{type Json, bool, object, string, to_string}
 
 pub fn replace_todo(
   api: ClientRequest,
   title: String,
 ) -> Result(HttpResponse, SendError) {
-  let todo_json =
-    json.object([#("title", json.string(title)), #("done", json.bool(False))])
-  send_json(api, http.Put, "/put", todo_json)
+  let todo_json = object([#("title", string(title)), #("done", bool(False))])
+  send_json(api, Put, "/put", todo_json)
 }
 
 pub fn mark_done(api: ClientRequest) -> Result(HttpResponse, SendError) {
-  send_json(
-    api,
-    http.Patch,
-    "/patch",
-    json.object([#("done", json.bool(True))]),
-  )
+  send_json(api, Patch, "/patch", object([#("done", bool(True))]))
 }
 
 pub fn delete_todo(api: ClientRequest) -> Result(HttpResponse, SendError) {
   api
-  |> method(http.Delete)
+  |> method(Delete)
   |> path("/delete")
   |> send()
 }
 
 fn send_json(
   api: ClientRequest,
-  verb: http.Method,
+  verb: Method,
   to: String,
-  payload: json.Json,
+  payload: Json,
 ) -> Result(HttpResponse, SendError) {
   api
   |> method(verb)
   |> path(to)
   |> add_header("content-type", "application/json")
-  |> body(json.to_string(payload))
+  |> body(to_string(payload))
   |> send()
 }

@@ -9,6 +9,10 @@ No API changes -- this is a fully transparent bug fix.
 
 ---
 
+## Key Highlights
+
+Requests retain their query parameters.
+
 ## Bug Fix: Query parameters dropped from URLs
 
 ### The problem
@@ -77,3 +81,23 @@ rather than substring checks.
   — `GET /get` now passes `request.query` to the view
 - `modules/mock_server/src/dream_mock_server/views/api_view.gleam` —
   `get_to_json` now includes `query` field in JSON response
+
+## What's New
+
+The URL builder includes the query when sending the request.
+
+## Testing
+
+Eight new tests check query handling, bringing the suite to 185 tests.
+
+## Upgrading
+
+Update the dependency to 5.1.2, refresh the lock file and rerun your HTTP and streaming tests.
+
+## Documentation
+
+[API documentation for 5.1.2](https://hexdocs.pm/dream_http_client/5.1.2/)
+
+## Community
+
+[Report a reproducible issue](https://github.com/TrustBound/dream_http_client/issues) with the client and OTP versions.

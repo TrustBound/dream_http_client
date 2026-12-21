@@ -315,7 +315,11 @@ case client.send(request) {
 - HTTP 4xx/5xx responses: `Ok(body)` → `Error(ResponseError(response))`
 - Transport errors: `Error(message)` → `Error(RequestError(message: message))`
 
-## Test Coverage
+## What's New
+
+Callers can inspect the complete HTTP response and distinguish a transport failure from a response error.
+
+## Testing
 
 All 134 tests pass:
 

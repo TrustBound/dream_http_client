@@ -1,13 +1,14 @@
 import dream_http_client/client.{
-  ConnectFailed, RequestError, ResponseError, transport_error_to_string,
+  type ClientRequest, ConnectFailed, RequestError, ResponseError, send,
+  transport_error_to_string,
 }
-import gleam/int
+import gleam/int.{to_string}
 
-pub fn send_and_describe(request: client.ClientRequest) -> String {
-  case client.send(request) {
-    Ok(response) -> "Got " <> int.to_string(response.status)
+pub fn send_and_describe(request: ClientRequest) -> String {
+  case send(request) {
+    Ok(response) -> "Got " <> to_string(response.status)
     Error(ResponseError(response: response)) ->
-      "HTTP " <> int.to_string(response.status)
+      "HTTP " <> to_string(response.status)
     Error(RequestError(error: ConnectFailed(reason: reason))) ->
       "Cannot connect: " <> reason
     Error(RequestError(error: error)) ->

@@ -64,7 +64,7 @@ The client gives you three ways to read a stream. They all use the same request 
 |:---|:---|:---|
 | A script, a CLI, or a function that can wait until the stream ends | `stream_yielder` | The simplest code: a loop over chunks in your own process. It blocks that process while it waits. |
 | A process that must stay free while the stream runs, such as a request handler that starts a download | `start_stream` with callbacks | The stream runs in its own process and calls your functions there. You get a handle to wait for it or to stop it. |
-| An OTP actor that keeps state across chunks and handles other messages too | `stream_to` | The stream sends typed messages to your actor's inbox, next to its other messages. |
+| An OTP actor that keeps state across chunks and handles other messages too | `start_inbox_stream` | The stream sends typed messages to your actor's inbox, next to its other messages. |
 
 The third way has its own guide, [Streaming into an OTP actor](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/streaming-to-actors.md). In short, `stream_to(request, inbox)` sends `StreamStart`, one `Chunk` for each part of the body, and then exactly one `StreamEnd` or `StreamError` to a `Subject(StreamMessage)`. The stream stops when the actor that started it stops.
 
@@ -74,47 +74,45 @@ This guide covers the first two.
 
 Start with the yielder. `stream_yielder()` sends the request and gives you a `Yielder` with one item for each chunk of the body. Here's a complete program that prints each chunk as it arrives, with its size:
 
-### Print each chunk as it arrives <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_streaming_print_chunks.gleam#L5-L37"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Print each chunk as it arrives <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_streaming_print_chunks.gleam#L5-L35"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type StreamFailure, host, path, port, scheme, stream_yielder,
+  type StreamFailure, host, new, path, port, scheme, stream_yielder,
 }
-import gleam/bit_array
-import gleam/bytes_tree.{type BytesTree}
-import gleam/http
+import gleam/bit_array.{byte_size}
+import gleam/bytes_tree.{type BytesTree, to_bit_array}
+import gleam/http.{Http}
 import gleam/int
-import gleam/io
-import gleam/result
-import gleam/yielder
+import gleam/io.{print}
+import gleam/result.{map, unwrap}
+import gleam/yielder.{try_fold}
 
 pub fn print_chunks() -> Result(Int, StreamFailure) {
-  client.new()
-  |> scheme(http.Http)
+  new()
+  |> scheme(Http)
   |> host("localhost")
   |> port(9876)
   |> path("/stream/fast")
   |> stream_yielder()
-  |> yielder.try_fold(0, print_chunk)
+  |> try_fold(0, print_chunk)
 }
 
 fn print_chunk(
   count: Int,
   chunk_result: Result(BytesTree, StreamFailure),
 ) -> Result(Int, StreamFailure) {
-  use chunk <- result.map(chunk_result)
-  let bytes = bytes_tree.to_bit_array(chunk)
-  let text = bit_array.to_string(bytes) |> result.unwrap("<binary>")
-  io.print(
-    "[" <> int.to_string(bit_array.byte_size(bytes)) <> " bytes] " <> text,
-  )
+  use chunk <- map(chunk_result)
+  let bytes = to_bit_array(chunk)
+  let text = bit_array.to_string(bytes) |> unwrap("<binary>")
+  print("[" <> int.to_string(byte_size(bytes)) <> " bytes] " <> text)
   count + 1
 }
 ```
 
 When you run `print_chunks()`, it returns `Ok(10)` and prints this, one line every 100 ms:
 
-### What print_chunks prints <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_streaming_print_chunks.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### What print_chunks prints <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_streaming_print_chunks.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 [8 bytes] Chunk 1
@@ -146,13 +144,12 @@ Printing raw chunks is fine for a demo. Real feeds send records, such as one JSO
 
 So if you decode each chunk as one JSON object, your code works in your tests and fails at random in production. The fix is a buffer. Keep the bytes after the last newline, and put them in front of the next chunk. This function splits the complete lines off the front of a buffer:
 
-### Split the complete lines off a buffer <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_streaming_json_lines.gleam#L77-L95"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Split the complete lines off a buffer <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_streaming_json_lines.gleam#L78-L95"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Splits the complete lines off the front of `buffer`. Returns the lines
-/// without their newlines, and the bytes after the last newline.
-pub fn complete_lines(buffer: BitArray) -> #(List(BitArray), BitArray) {
-  collect_lines(buffer, 0, [])
+fn message_decoder() -> Decoder(String) {
+  use message <- field("message", string)
+  success(message)
 }
 
 fn collect_lines(
@@ -165,14 +162,14 @@ fn collect_lines(
       collect_lines(rest, 0, [line, ..lines])
     <<_:bytes-size(index), _, _:bytes>> ->
       collect_lines(buffer, index + 1, lines)
-    _ -> #(list.reverse(lines), buffer)
+    _ -> #(reverse(lines), buffer)
   }
 }
 ```
 
 It works on bytes, not text, so a character that's split across two chunks doesn't break it. Here's what it returns when a line arrives in two pieces:
 
-### A line in two pieces <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_streaming_complete_lines.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### A line in two pieces <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_streaming_complete_lines.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 complete_lines(<<"{\"message\":\"first\"}\n{\"mess">>)
@@ -186,21 +183,21 @@ The first call returns the one complete line, and keeps `{"mess` for later. The 
 
 Now use it in a stream. The fold carries two things from chunk to chunk: how many events it printed, and the bytes that wait for the rest of their line. This code goes in the same module as `complete_lines`:
 
-### Print the message of each JSON line <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_streaming_json_lines.gleam#L6-L75"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Print the message of each JSON line <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_streaming_json_lines.gleam#L6-L80"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type ClientRequest, type StreamFailure, host, path, port, scheme,
+  type ClientRequest, type StreamFailure, host, new, path, port, scheme,
   stream_yielder,
 }
-import gleam/bit_array
-import gleam/bytes_tree.{type BytesTree}
-import gleam/dynamic/decode
-import gleam/http
-import gleam/io
-import gleam/json
-import gleam/list
-import gleam/result
+import gleam/bit_array.{append}
+import gleam/bytes_tree.{type BytesTree, to_bit_array}
+import gleam/dynamic/decode.{type Decoder, field, string, success}
+import gleam/http.{Http}
+import gleam/io.{println}
+import gleam/json.{parse_bits}
+import gleam/list.{reverse}
+import gleam/result.{map, map_error, replace_error, try}
 import gleam/yielder
 
 pub type FeedError {
@@ -209,8 +206,8 @@ pub type FeedError {
 }
 
 pub fn print_mock_events() -> Result(Int, FeedError) {
-  client.new()
-  |> scheme(http.Http)
+  new()
+  |> scheme(Http)
   |> host("localhost")
   |> port(9876)
   |> path("/stream/json")
@@ -219,7 +216,7 @@ pub fn print_mock_events() -> Result(Int, FeedError) {
 
 /// Prints the `message` of each JSON line and returns how many it printed.
 pub fn print_events(request: ClientRequest) -> Result(Int, FeedError) {
-  use #(count, rest) <- result.try(
+  use #(count, rest) <- try(
     stream_yielder(request)
     |> yielder.try_fold(#(0, <<>>), handle_chunk),
   )
@@ -230,15 +227,21 @@ pub fn print_events(request: ClientRequest) -> Result(Int, FeedError) {
   }
 }
 
+/// Splits the complete lines off the front of `buffer`. Returns the lines
+/// without their newlines, and the bytes after the last newline.
+pub fn complete_lines(buffer: BitArray) -> #(List(BitArray), BitArray) {
+  collect_lines(buffer, 0, [])
+}
+
 fn handle_chunk(
   state: #(Int, BitArray),
   chunk_result: Result(BytesTree, StreamFailure),
 ) -> Result(#(Int, BitArray), FeedError) {
   let #(count, pending) = state
-  use chunk <- result.try(result.map_error(chunk_result, StreamFailed))
-  let buffer = bit_array.append(pending, bytes_tree.to_bit_array(chunk))
+  use chunk <- try(map_error(chunk_result, StreamFailed))
+  let buffer = append(pending, to_bit_array(chunk))
   let #(lines, rest) = complete_lines(buffer)
-  use new_count <- result.map(print_lines(lines, count))
+  use new_count <- map(print_lines(lines, count))
   #(new_count, rest)
 }
 
@@ -247,23 +250,22 @@ fn print_lines(lines: List(BitArray), count: Int) -> Result(Int, FeedError) {
 }
 
 fn print_line(count: Int, line: BitArray) -> Result(Int, FeedError) {
-  use message <- result.map(
-    json.parse_bits(line, message_decoder())
-    |> result.replace_error(BadLine(line)),
+  use message <- map(
+    parse_bits(line, message_decoder())
+    |> replace_error(BadLine(line)),
   )
-  io.println(message)
+  println(message)
   count + 1
 }
 
-fn message_decoder() -> decode.Decoder(String) {
-  use message <- decode.field("message", decode.string)
-  decode.success(message)
-}
+fn message_decoder() -> Decoder(String) {
+  use message <- field("message", string)
+  success(message)
 ```
 
 `print_mock_events()` returns `Ok(5)` and prints:
 
-### What print_mock_events prints <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_streaming_json_events.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### What print_mock_events prints <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_streaming_json_events.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 JSON event 1
@@ -289,15 +291,15 @@ A stream can fail before the first chunk or in the middle of the body, and the f
 
 Here's a byte counter that turns each of those into a result your program can act on, and that keeps the number of bytes that arrived before the failure:
 
-### Count bytes and tell failures apart <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_streaming_failures.gleam#L5-L49"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Count bytes and tell failures apart <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_streaming_failures.gleam#L5-L49"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
   type ClientRequest, type StreamFailure, ConnectFailed, HttpFailure, TimedOut,
   TransportFailure, stream_yielder, transport_error_to_string,
 }
-import gleam/bytes_tree.{type BytesTree}
-import gleam/yielder
+import gleam/bytes_tree.{type BytesTree, byte_size}
+import gleam/yielder.{try_fold}
 
 pub type DownloadError {
   /// The server answered with a status that is not 2xx. No chunk came.
@@ -312,7 +314,7 @@ pub type DownloadError {
 
 pub fn count_bytes(request: ClientRequest) -> Result(Int, DownloadError) {
   stream_yielder(request)
-  |> yielder.try_fold(0, add_chunk)
+  |> try_fold(0, add_chunk)
 }
 
 fn add_chunk(
@@ -320,7 +322,7 @@ fn add_chunk(
   chunk_result: Result(BytesTree, StreamFailure),
 ) -> Result(Int, DownloadError) {
   case chunk_result {
-    Ok(chunk) -> Ok(received + bytes_tree.byte_size(chunk))
+    Ok(chunk) -> Ok(received + byte_size(chunk))
     Error(failure) -> Error(describe_failure(failure, received))
   }
 }
@@ -343,7 +345,7 @@ The trick is that `try_fold` passes the running total into `add_chunk`. When an 
 
 Here's what `count_bytes` returns for each mock endpoint:
 
-### What count_bytes returns for each endpoint <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_streaming_failures.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### What count_bytes returns for each endpoint <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_streaming_failures.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 /stream/fast                     -> Ok(81)
@@ -363,62 +365,61 @@ The yielder blocks the process that reads it until the stream ends. That's fine 
 
 For that, use `start_stream()`. It starts a new process for the stream and returns at once. That process calls your callbacks:
 
-- `on_stream_start(fn(headers))`: the response headers arrived.
-- `on_stream_chunk(fn(bytes))`: the next part of the body arrived, as a `BitArray`.
-- `on_stream_end(fn(trailers))`: the body is complete. The list holds the trailing headers, and is usually empty.
-- `on_stream_error(fn(failure))`: the stream failed, with the same `StreamFailure` as in Step 3.
+- `set_start_handler(fn(headers))`: the response headers arrived.
+- `set_chunk_handler(fn(bytes))`: the next part of the body arrived, as a `BitArray`.
+- `set_end_handler(fn(trailers))`: the body is complete. The list holds the trailing headers, and is usually empty.
+- `set_error_handler(fn(failure))`: the stream failed, with the same `StreamFailure` as in Step 3.
 
 You need only the callbacks you care about. This program downloads `/stream/fast` to a file in the background, then waits for the result:
 
-### Download a stream to a file in the background <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_streaming_callbacks.gleam#L6-L54"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Download a stream to a file in the background <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_streaming_callbacks.gleam#L6-L53"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  cancel_stream_handle, host, on_stream_chunk, on_stream_end, on_stream_error,
-  path, port, scheme, start_stream, stream_failure_to_string,
+  host, new, path, port, scheme, set_chunk_handler, set_end_handler,
+  set_error_handler, start_stream, stop_stream_handle, stream_failure_to_string,
 }
-import gleam/erlang/process
-import gleam/http
-import gleam/io
-import gleam/result
-import simplifile
+import gleam/erlang/process.{new_subject, receive, send}
+import gleam/http.{Http}
+import gleam/io.{println_error}
+import gleam/result.{map_error, try}
+import simplifile.{append_bits, describe_error, write_bits}
 
 pub fn download_to_file(file_path: String) -> Result(Nil, String) {
-  use Nil <- result.try(
-    simplifile.write_bits(file_path, <<>>)
-    |> result.map_error(simplifile.describe_error),
+  use Nil <- try(
+    write_bits(file_path, <<>>)
+    |> map_error(describe_error),
   )
-  let finished = process.new_subject()
-  use handle <- result.try(
-    client.new()
-    |> scheme(http.Http)
+  let finished = new_subject()
+  let handle =
+    new()
+    |> scheme(Http)
     |> host("localhost")
     |> port(9876)
     |> path("/stream/fast")
     // These callbacks run in the stream process, not in this one
-    |> on_stream_chunk(fn(chunk) { append_chunk(file_path, chunk) })
-    |> on_stream_end(fn(_trailers) { process.send(finished, Ok(Nil)) })
-    |> on_stream_error(fn(failure) {
-      process.send(finished, Error(stream_failure_to_string(failure)))
+    |> set_chunk_handler(fn(chunk) { append_chunk(file_path, chunk) })
+    |> set_end_handler(fn(_trailers) { send(finished, Ok(Nil)) })
+    |> set_error_handler(fn(failure) {
+      send(finished, Error(stream_failure_to_string(failure)))
     })
-    |> start_stream(),
-  )
+    |> start_stream()
   // This process is free until it waits here
-  case process.receive(finished, 60_000) {
+  case receive(finished, 60_000) {
     Ok(outcome) -> outcome
     Error(Nil) -> {
-      cancel_stream_handle(handle)
+      stop_stream_handle(handle)
       Error("The download did not finish within 60 seconds")
     }
   }
 }
 
 fn append_chunk(file_path: String, chunk: BitArray) -> Nil {
-  case simplifile.append_bits(file_path, chunk) {
+  case append_bits(file_path, chunk) {
     Ok(Nil) -> Nil
     Error(error) ->
-      io.println_error(
-        "Cannot write " <> file_path <> ": " <> simplifile.describe_error(error),
+      println_error(
+        "Cannot write " <> file_path <> ": " <> describe_error(error),
       )
   }
 }
@@ -429,41 +430,40 @@ After `download_to_file(path)` returns `Ok(Nil)`, the file holds the whole body,
 It helps to be clear about which process runs what:
 
 - **Your process** builds the request, calls `start_stream()`, and gets the `StreamHandle` back at once. Between that line and `process.receive`, it can do anything else.
-- **The stream process** sends the request and runs every callback. `append_chunk` writes to the file there, and `on_stream_end` and `on_stream_error` send the outcome back to your process through the `finished` subject.
+- **The stream process** sends the request and runs every callback. `append_chunk` writes to the file there, and `set_end_handler` and `set_error_handler` send the outcome back to your process through the `finished` subject.
 
-A subject is how you wait for the end and learn how it went. If you only need to wait, `await_stream(handle)` blocks until the stream process exits. It returns `Nil`, so it can't tell you whether the stream failed.
+A subject is how you wait for the end and learn how it went. If you only need to wait, `run_until_stream_ends(handle)` blocks until the stream process exits. It returns `Nil`, so it can't tell you whether the stream failed.
 
 Two more things to know:
 
-- `start_stream()` always returns `Ok`. A failure to connect, or an error status, comes through `on_stream_error` like any other failure.
-- The stream keeps running after the process that started it stops. If your process gives up, as the 60-second branch does here, stop the stream with `cancel_stream_handle(handle)`, or it runs on without anyone waiting for it.
+- `start_stream()` returns a handle immediately. A failure to connect, or an error status, comes through `set_error_handler` like any other failure.
+- The stream keeps running after the process that started it stops. If your process gives up, as the 60-second branch does here, stop the stream with `stop_stream_handle(handle)`, or it runs on without anyone waiting for it.
 
-Callbacks don't carry state from one call to the next. They work well for passing each chunk along: to a file, a socket, or another process. If you need a running total or a parser state across chunks, use the yielder from Step 2, or `stream_to` with an actor that holds the state.
+Callbacks don't carry state from one call to the next. They work well for passing each chunk along: to a file, a socket, or another process. If you need a running total or a parser state across chunks, use the yielder from Step 2, or `start_inbox_stream` with an actor that holds the state.
 
 ## Step 5: Stop a stream early
 
-Sometimes you have what you need before the stream ends: the first event of a feed, a file's header, or a user who closed the page. With `start_stream()`, call `cancel_stream_handle(handle)`. This function takes the first chunk of a stream and stops the rest:
+Sometimes you have what you need before the stream ends: the first event of a feed, a file's header, or a user who closed the page. With `start_stream()`, call `stop_stream_handle(handle)`. This function takes the first chunk of a stream and stops the rest:
 
-### Take the first chunk and stop the stream <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_streaming_cancel.gleam#L5-L22"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Take the first chunk and stop the stream <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_streaming_cancel.gleam#L5-L21"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type ClientRequest, cancel_stream_handle, on_stream_chunk, start_stream,
+  type ClientRequest, set_chunk_handler, start_stream, stop_stream_handle,
 }
-import gleam/erlang/process
-import gleam/result
+import gleam/erlang/process.{new_subject, receive, send}
+import gleam/result.{replace_error}
 
 pub fn first_chunk(request: ClientRequest) -> Result(BitArray, String) {
-  let chunks = process.new_subject()
-  use handle <- result.try(
+  let chunks = new_subject()
+  let handle =
     request
-    |> on_stream_chunk(fn(chunk) { process.send(chunks, chunk) })
-    |> start_stream(),
-  )
-  let first = process.receive(chunks, 5000)
+    |> set_chunk_handler(fn(chunk) { send(chunks, chunk) })
+    |> start_stream()
+  let first = receive(chunks, 5000)
   // Stop the stream in both cases: a chunk came, or none came in time
-  cancel_stream_handle(handle)
-  result.replace_error(first, "No chunk arrived within 5 seconds")
+  stop_stream_handle(handle)
+  replace_error(first, "No chunk arrived within 5 seconds")
 }
 ```
 
@@ -471,20 +471,20 @@ On `/stream/slow`, `first_chunk` returns `Ok(<<"Chunk 1\n">>)` after about 2 sec
 
 Here's what the cancel does:
 
-- It stops the stream process right away. No callback runs after that: not `on_stream_chunk`, and not `on_stream_end` or `on_stream_error` either. `is_stream_active(handle)` returns `False` once the cancel returns.
+- It stops the stream process right away. No callback runs after that: not `set_chunk_handler`, and not `set_end_handler` or `set_error_handler` either. `is_stream_active(handle)` returns `False` once the cancel returns.
 - It cancels the request at the server. Over HTTP/1.1, the client closes that connection, so the rest of the body can't reach the next request. Over HTTP/2, the server gets a stream reset and the connection stays open for other requests.
 - Chunks that a callback already sent to your process stay in your mailbox. The cancel stops new ones, not the ones that already arrived. Drain them or ignore them.
 - A second cancel, or a cancel of a stream that already ended, does nothing.
 
 With the yielder there's no handle. You stop by not taking more items, for example with `yielder.take(1)`. The request then stays open until the process that read it stops, and only then does the client cancel it. In a short-lived process that's fine. In a long-running one, use `start_stream()` so you can cancel the stream when you're done.
 
-For a `stream_to` stream, the matching function is `cancel_stream(request_id)`. It waits until the stream has stopped, so no message of that stream arrives after it returns.
+For a `start_inbox_stream` stream, the matching function is `stop_stream(request_id)`. It waits until the stream has stopped, so no message of that stream arrives after it returns.
 
 ## How fast the client reads
 
 You don't have to do anything to get flow control, but it helps to know what it does, because it changes how a slow consumer behaves.
 
-The client reads the response from the server only as fast as you take chunks. With the yielder, that's each time you take an item. With callbacks, it's each time `on_stream_chunk` returns. At most 16 chunks wait in memory. The rest of the response waits in the network, and the server slows down to match your pace.
+The client reads the response from the server only as fast as you take chunks. With the yielder, that's each time you take an item. With callbacks, it's each time `set_chunk_handler` returns. At most 16 chunks wait in memory. The rest of the response waits in the network, and the server slows down to match your pace.
 
 Here's what you'll see:
 
@@ -499,34 +499,34 @@ Here's what you'll see:
 
 This program reads `/stream/slow`, which runs for 10 seconds, with a 3-second timeout:
 
-### Read a 10-second stream with a 3-second timeout <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_streaming_long_timeout.gleam#L6-L32"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Read a 10-second stream with a 3-second timeout <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_streaming_long_timeout.gleam#L6-L32"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type StreamFailure, host, path, port, scheme, stream_yielder, timeout,
+  type StreamFailure, host, new, path, port, scheme, stream_yielder, timeout,
 }
 import gleam/bytes_tree.{type BytesTree}
-import gleam/http
-import gleam/result
-import gleam/yielder
+import gleam/http.{Http}
+import gleam/result.{map}
+import gleam/yielder.{try_fold}
 
 pub fn count_slow_chunks() -> Result(Int, StreamFailure) {
-  client.new()
-  |> scheme(http.Http)
+  new()
+  |> scheme(Http)
   |> host("localhost")
   |> port(9876)
   // The server sends a chunk each 2 seconds, for 10 seconds in all
   |> path("/stream/slow")
   |> timeout(3000)
   |> stream_yielder()
-  |> yielder.try_fold(0, count_chunk)
+  |> try_fold(0, count_chunk)
 }
 
 fn count_chunk(
   count: Int,
   chunk_result: Result(BytesTree, StreamFailure),
 ) -> Result(Int, StreamFailure) {
-  use _chunk <- result.map(chunk_result)
+  use _chunk <- map(chunk_result)
   count + 1
 }
 ```
@@ -535,7 +535,7 @@ It returns `Ok(5)`: all five chunks arrive, because the gap between chunks is 2 
 
 To pick a value, think about the longest pause your server makes. A model API can think for a long time before its first token, so give it more than its slowest first response. A log tail that sends nothing while nothing happens needs a timeout longer than its quiet periods, or a server that sends a keep-alive line now and then.
 
-The same timeout also limits the wait for the response headers. The TCP connect has its own limit, `connect_timeout(ms)`, with a default of 15 seconds.
+The same timeout also limits the wait for the response headers. The TCP connect has its own limit, `set_connect_timeout(ms)`, with a default of 15 seconds.
 
 ## Test your streaming code
 
@@ -546,7 +546,7 @@ Your streaming code depends on two things you can't control in a unit test: what
 
 Add the test dependencies first, under `[dev-dependencies]` in your `gleam.toml`. These are the lines of this package's own `gleam.toml`:
 
-### The test dependencies <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/gleam.toml#L42-L43"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The test dependencies <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/gleam.toml#L42-L43"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```toml
 dream_mock_server = ">= 2.0.0 and < 3.0.0"
@@ -555,23 +555,25 @@ dream_test = ">= 3.0.0 and < 4.0.0"
 
 Here's a test module for `print_events` from Step 2 that does both. It uses [dream_test](https://hexdocs.pm/dream_test):
 
-### Test print_events with a mock server and a recording <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_streaming_testing.gleam#L6-L103"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Test print_events with a mock server and a recording <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_streaming_testing.gleam#L6-L105"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
   host, path, port, recorder as with_recorder, scheme,
 }
-import dream_http_client/matching
-import dream_http_client/recorder.{directory, mode, start}
-import dream_http_client/recording.{Chunk, RecordedRequest, StreamingResponse}
-import dream_http_client/storage
-import dream_mock_server/server
+import dream_http_client/matching.{get_request_key}
+import dream_http_client/recorder.{Playback, directory, mode, start}
+import dream_http_client/recording.{
+  Chunk, RecordedRequest, Recording, StreamingResponse,
+}
+import dream_http_client/storage.{save_recording_immediately}
+import dream_mock_server/server.{stop}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/http
+import gleam/http.{Get, Http, Https}
 import gleam/option.{None}
-import simplifile
+import simplifile.{create_directory_all, delete}
 import snippets/guide_streaming_json_lines.{print_events}
 
 const mock_port = 19_970
@@ -583,14 +585,14 @@ pub fn tests() -> TestSuite {
       let assert Ok(mock) = server.start(mock_port)
       let request =
         client.new()
-        |> scheme(http.Http)
+        |> scheme(Http)
         |> host("localhost")
         |> port(mock_port)
         |> path("/stream/json")
 
       // Act
       let printed = print_events(request)
-      server.stop(mock)
+      stop(mock)
 
       // Assert
       printed
@@ -602,13 +604,13 @@ pub fn tests() -> TestSuite {
       // Arrange
       // Start from an empty directory of recordings
       let recordings = "build/guide_streaming_recordings"
-      let assert Ok(Nil) = simplifile.create_directory_all(recordings)
-      let assert Ok(Nil) = simplifile.delete(recordings)
+      let assert Ok(Nil) = create_directory_all(recordings)
+      let assert Ok(Nil) = delete(recordings)
       let split_line =
-        recording.Recording(
+        Recording(
           request: RecordedRequest(
-            method: http.Get,
-            scheme: http.Https,
+            method: Get,
+            scheme: Https,
             host: "api.example.com",
             port: None,
             path: "/events",
@@ -621,15 +623,15 @@ pub fn tests() -> TestSuite {
             Chunk(data: <<"age\":\"second\"}\n">>, delay_ms: 0),
           ]),
         )
-      let key =
-        matching.request_key(
-          method: True,
-          url: True,
-          headers: False,
-          body: False,
-        )
+      let key = get_request_key(
+        _,
+        method: True,
+        url: True,
+        headers: False,
+        body: False,
+      )
       let assert Ok(Nil) =
-        storage.save_recording_immediately(
+        save_recording_immediately(
           recordings,
           split_line,
           key(split_line.request),
@@ -637,7 +639,7 @@ pub fn tests() -> TestSuite {
       let assert Ok(playback) =
         recorder.new()
         |> directory(recordings)
-        |> mode(recorder.Playback)
+        |> mode(Playback)
         |> start()
       let request =
         client.new()
@@ -686,11 +688,11 @@ So a recording can test how your code handles an error status or a timeout. It c
 
 **Dropping the error at the end of the list.** *Symptom:* a download looks complete, but the file is short. *Fix:* `yielder.to_list` on a failing stream returns, and its last item is the `Error`. If you keep only the `Ok` chunks, half a body looks like a whole one. Use `yielder.try_fold`, which stops at the first `Error` and returns it, or check every item.
 
-**Not waiting for a background stream.** *Symptom:* a script exits with half a file, or a test checks the result before the stream ends. *Fix:* `start_stream()` returns before the stream does. Wait for a message from `on_stream_end` and `on_stream_error`, as in [Step 4](#step-4-stream-in-the-background-with-callbacks), or call `await_stream(handle)`.
+**Not waiting for a background stream.** *Symptom:* a script exits with half a file, or a test checks the result before the stream ends. *Fix:* `start_stream()` returns before the stream does. Wait for a message from `set_end_handler` and `set_error_handler`, as in [Step 4](#step-4-stream-in-the-background-with-callbacks), or call `run_until_stream_ends(handle)`.
 
-**A callback that blocks.** *Symptom:* a stream that used to take seconds takes minutes. *Fix:* flow control makes the stream run at the pace of `on_stream_chunk`. That keeps memory flat, but it also means a slow callback, such as a database write for each chunk, slows the whole stream. Do the slow work in batches, or hand each chunk to another process.
+**A callback that blocks.** *Symptom:* a stream that used to take seconds takes minutes. *Fix:* flow control makes the stream run at the pace of `set_chunk_handler`. That keeps memory flat, but it also means a slow callback, such as a database write for each chunk, slows the whole stream. Do the slow work in batches, or hand each chunk to another process.
 
-**Leaving a stream running.** *Symptom:* connections stay busy after your code has what it needs. *Fix:* a `start_stream()` stream runs until it ends, even after the process that started it stops, so cancel it with `cancel_stream_handle`. A yielder that you stop reading keeps its request open until its process stops.
+**Leaving a stream running.** *Symptom:* connections stay busy after your code has what it needs. *Fix:* a `start_stream()` stream runs until it ends, even after the process that started it stops, so cancel it with `stop_stream_handle`. A yielder that you stop reading keeps its request open until its process stops.
 
 ## Where to go next
 
@@ -699,4 +701,4 @@ So a recording can test how your code handles an error status or a timeout. It c
 - [Handling errors, timeouts and retries](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/errors.md#step-2-set-the-timeouts): timeouts and redirects for one request.
 - [Testing with recorded responses](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/recording-and-playback.md): record real traffic and play it back in tests.
 - [Controlling connections](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/connection-pools.md): how streams share connections with other requests.
-- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/client.html): `stream_yielder`, `start_stream`, `stream_to`, `StreamFailure` and the rest of the client.
+- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/client.html): `stream_yielder`, `start_stream`, `start_inbox_stream`, `StreamFailure` and the rest of the client.

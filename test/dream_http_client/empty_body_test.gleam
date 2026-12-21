@@ -4,23 +4,22 @@
 //// when sent with no request body. Previously, PUT/POST/PATCH hung forever
 //// due to gun's inconsistent method-specific dispatch for empty bodies.
 
-import dream_http_client/client
+import dream_http_client/client.{send, timeout}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/mock_server
-import gleam/http
-import gleam/result
+import gleam/http.{Delete, Get, Patch, Post, Put}
+import gleam/result.{map}
 
 pub fn tests() -> TestSuite {
   describe("send with an empty body", [
     it("completes a PUT with status 200", fn() {
       // Arrange
-      let request =
-        mock_server.request(http.Put, "/put") |> client.timeout(5000)
+      let request = mock_server.request(Put, "/put") |> timeout(5000)
 
       // Act
-      let status = client.send(request) |> result.map(fn(r) { r.status })
+      let status = send(request) |> map(fn(r) { r.status })
 
       // Assert
       status
@@ -30,11 +29,10 @@ pub fn tests() -> TestSuite {
     }),
     it("completes a POST with status 201", fn() {
       // Arrange
-      let request =
-        mock_server.request(http.Post, "/post") |> client.timeout(5000)
+      let request = mock_server.request(Post, "/post") |> timeout(5000)
 
       // Act
-      let status = client.send(request) |> result.map(fn(r) { r.status })
+      let status = send(request) |> map(fn(r) { r.status })
 
       // Assert
       status
@@ -44,11 +42,10 @@ pub fn tests() -> TestSuite {
     }),
     it("completes a PATCH with status 200", fn() {
       // Arrange
-      let request =
-        mock_server.request(http.Patch, "/patch") |> client.timeout(5000)
+      let request = mock_server.request(Patch, "/patch") |> timeout(5000)
 
       // Act
-      let status = client.send(request) |> result.map(fn(r) { r.status })
+      let status = send(request) |> map(fn(r) { r.status })
 
       // Assert
       status
@@ -58,11 +55,10 @@ pub fn tests() -> TestSuite {
     }),
     it("completes a GET with status 200", fn() {
       // Arrange
-      let request =
-        mock_server.request(http.Get, "/text") |> client.timeout(5000)
+      let request = mock_server.request(Get, "/text") |> timeout(5000)
 
       // Act
-      let status = client.send(request) |> result.map(fn(r) { r.status })
+      let status = send(request) |> map(fn(r) { r.status })
 
       // Assert
       status
@@ -72,11 +68,10 @@ pub fn tests() -> TestSuite {
     }),
     it("completes a DELETE with status 200", fn() {
       // Arrange
-      let request =
-        mock_server.request(http.Delete, "/delete") |> client.timeout(5000)
+      let request = mock_server.request(Delete, "/delete") |> timeout(5000)
 
       // Act
-      let status = client.send(request) |> result.map(fn(r) { r.status })
+      let status = send(request) |> map(fn(r) { r.status })
 
       // Assert
       status

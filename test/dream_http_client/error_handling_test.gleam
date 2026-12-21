@@ -4,25 +4,34 @@
 //// status codes, large and empty responses, connection failures, and the
 //// text of every error.
 
-import dream_http_client/client
+import dream_http_client/client.{
+  type SendError, Cancel, CompressionError, ConnectError, ConnectFailed,
+  ConnectionError, EnhanceYourCalm, FlowControlError, FrameSizeError, Goaway,
+  Http11Required, HttpFailure, HttpResponse, InadequateSecurity, InternalError,
+  NoError, ProcessDown, ProtocolError, RefusedStream, RemoteClosed, RequestError,
+  ResponseError, SettingsTimeout, StreamClosed, StreamReset, TimedOut,
+  TransportFailure, Unexpected, UnknownErrorCode, add_header, body, send,
+  stream_failure_to_string, transport_error_to_string,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/mock_server
-import gleam/http
-import gleam/list
-import gleam/result
-import gleam/string
+import fixtures/mock_server.{closed_port, get}
+import fixtures/recorded.{get_error_response}
+import gleam/http.{Post}
+import gleam/list.{find}
+import gleam/result.{map_error}
+import gleam/string.{lowercase, repeat}
 
 pub fn tests() -> TestSuite {
   describe("error handling", [
     group("client.send status codes", [
       it("returns Ok for status 200", fn() {
         // Arrange
-        let request = mock_server.get("/status/200")
+        let request = get("/status/200")
 
         // Act
-        let value = client.send(request) |> result.map(fn(r) { r.status })
+        let value = send(request) |> result.map(fn(r) { r.status })
 
         // Assert
         value
@@ -32,10 +41,10 @@ pub fn tests() -> TestSuite {
       }),
       it("returns Ok for status 201", fn() {
         // Arrange
-        let request = mock_server.get("/status/201")
+        let request = get("/status/201")
 
         // Act
-        let value = client.send(request) |> result.map(fn(r) { r.status })
+        let value = send(request) |> result.map(fn(r) { r.status })
 
         // Assert
         value
@@ -45,10 +54,10 @@ pub fn tests() -> TestSuite {
       }),
       it("returns Ok for status 204", fn() {
         // Arrange
-        let request = mock_server.get("/status/204")
+        let request = get("/status/204")
 
         // Act
-        let value = client.send(request) |> result.map(fn(r) { r.status })
+        let value = send(request) |> result.map(fn(r) { r.status })
 
         // Assert
         value
@@ -58,10 +67,10 @@ pub fn tests() -> TestSuite {
       }),
       it("returns Ok for status 399", fn() {
         // Arrange
-        let request = mock_server.get("/status/399")
+        let request = get("/status/399")
 
         // Act
-        let value = client.send(request) |> result.map(fn(r) { r.status })
+        let value = send(request) |> result.map(fn(r) { r.status })
 
         // Assert
         value
@@ -71,18 +80,12 @@ pub fn tests() -> TestSuite {
       }),
       it("returns a ResponseError for status 400", fn() {
         // Arrange
-        let request = mock_server.get("/status/400")
+        let request = get("/status/400")
 
         // Act
         let value =
-          client.send(request)
-          |> result.map_error(fn(error) {
-            case error {
-              client.ResponseError(response) ->
-                Ok(#(response.status, response.body))
-              client.RequestError(transport) -> Error(transport)
-            }
-          })
+          send(request)
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -92,18 +95,12 @@ pub fn tests() -> TestSuite {
       }),
       it("returns a ResponseError for status 401", fn() {
         // Arrange
-        let request = mock_server.get("/status/401")
+        let request = get("/status/401")
 
         // Act
         let value =
-          client.send(request)
-          |> result.map_error(fn(error) {
-            case error {
-              client.ResponseError(response) ->
-                Ok(#(response.status, response.body))
-              client.RequestError(transport) -> Error(transport)
-            }
-          })
+          send(request)
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -113,18 +110,12 @@ pub fn tests() -> TestSuite {
       }),
       it("returns a ResponseError for status 404", fn() {
         // Arrange
-        let request = mock_server.get("/status/404")
+        let request = get("/status/404")
 
         // Act
         let value =
-          client.send(request)
-          |> result.map_error(fn(error) {
-            case error {
-              client.ResponseError(response) ->
-                Ok(#(response.status, response.body))
-              client.RequestError(transport) -> Error(transport)
-            }
-          })
+          send(request)
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -134,18 +125,12 @@ pub fn tests() -> TestSuite {
       }),
       it("returns a ResponseError for status 500", fn() {
         // Arrange
-        let request = mock_server.get("/status/500")
+        let request = get("/status/500")
 
         // Act
         let value =
-          client.send(request)
-          |> result.map_error(fn(error) {
-            case error {
-              client.ResponseError(response) ->
-                Ok(#(response.status, response.body))
-              client.RequestError(transport) -> Error(transport)
-            }
-          })
+          send(request)
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -155,18 +140,12 @@ pub fn tests() -> TestSuite {
       }),
       it("returns a ResponseError for status 503", fn() {
         // Arrange
-        let request = mock_server.get("/status/503")
+        let request = get("/status/503")
 
         // Act
         let value =
-          client.send(request)
-          |> result.map_error(fn(error) {
-            case error {
-              client.ResponseError(response) ->
-                Ok(#(response.status, response.body))
-              client.RequestError(transport) -> Error(transport)
-            }
-          })
+          send(request)
+          |> map_error(get_error_response)
 
         // Assert
         value
@@ -178,28 +157,26 @@ pub fn tests() -> TestSuite {
     group("client.send responses", [
       it("returns ConnectFailed when the connection is refused", fn() {
         // Arrange
-        let request = mock_server.closed_port("/nonexistent")
+        let request = closed_port("/nonexistent")
 
         // Act
-        let value = client.send(request)
+        let value = send(request)
 
         // Assert
         value
         |> should
-        |> be_equal(
-          Error(client.RequestError(client.ConnectFailed("Connection refused"))),
-        )
+        |> be_equal(Error(RequestError(ConnectFailed("Connection refused"))))
         |> or_fail_with("A refused connection should be ConnectFailed")
       }),
       it("sends the Content-Type header of the caller", fn() {
         // Arrange
         let request =
-          mock_server.request(http.Post, "/content-type")
-          |> client.add_header("Content-Type", "text/plain")
-          |> client.body("hello")
+          mock_server.request(Post, "/content-type")
+          |> add_header("Content-Type", "text/plain")
+          |> body("hello")
 
         // Act
-        let value = client.send(request) |> result.map(fn(r) { r.body })
+        let value = send(request) |> result.map(fn(r) { r.body })
 
         // Assert
         value
@@ -209,17 +186,17 @@ pub fn tests() -> TestSuite {
       }),
       it("reads a large body", fn() {
         // Arrange
-        let request = mock_server.get("/large")
+        let request = get("/large")
 
         // Act
-        let value = client.send(request) |> result.map(fn(r) { r.body })
+        let value = send(request) |> result.map(fn(r) { r.body })
 
         // Assert
         value
         |> should
         |> be_equal(
           Ok(<<
-            string.repeat(
+            repeat(
               "This is a repeated line to create a large response body.\n",
               20_000,
             ):utf8,
@@ -229,11 +206,10 @@ pub fn tests() -> TestSuite {
       }),
       it("reads an empty body", fn() {
         // Arrange
-        let request = mock_server.get("/empty")
+        let request = get("/empty")
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = send(request) |> result.map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -243,11 +219,10 @@ pub fn tests() -> TestSuite {
       }),
       it("returns the status and body of a 200", fn() {
         // Arrange
-        let request = mock_server.get("/text")
+        let request = get("/text")
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = send(request) |> result.map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -257,14 +232,14 @@ pub fn tests() -> TestSuite {
       }),
       it("returns the response headers", fn() {
         // Arrange
-        let request = mock_server.get("/json")
+        let request = get("/json")
 
         // Act
         let value =
-          client.send(request)
+          send(request)
           |> result.map(fn(response) {
-            list.find(response.headers, fn(header) {
-              string.lowercase(header.name) == "content-type"
+            find(response.headers, fn(header) {
+              lowercase(header.name) == "content-type"
             })
             |> result.map(fn(header) { header.value })
           })
@@ -277,21 +252,12 @@ pub fn tests() -> TestSuite {
       }),
       it("returns the headers of an error response", fn() {
         // Arrange
-        let request = mock_server.get("/status/404")
+        let request = get("/status/404")
 
         // Act
         let value =
-          client.send(request)
-          |> result.map_error(fn(error) {
-            case error {
-              client.ResponseError(response) ->
-                list.find(response.headers, fn(header) {
-                  string.lowercase(header.name) == "content-type"
-                })
-                |> result.map(fn(header) { header.value })
-              client.RequestError(_) -> Error(Nil)
-            }
-          })
+          send(request)
+          |> map_error(get_error_content_type)
 
         // Assert
         value
@@ -303,14 +269,10 @@ pub fn tests() -> TestSuite {
     group("client.transport_error_to_string", [
       it("formats StreamReset", fn() {
         // Arrange
-        let error =
-          client.StreamReset(
-            code: client.Cancel,
-            description: "stream cancelled",
-          )
+        let error = StreamReset(code: Cancel, description: "stream cancelled")
 
         // Act
-        let value = client.transport_error_to_string(error)
+        let value = transport_error_to_string(error)
 
         // Assert
         value
@@ -322,10 +284,10 @@ pub fn tests() -> TestSuite {
       }),
       it("formats Goaway", fn() {
         // Arrange
-        let error = client.Goaway(code: client.NoError, description: "bye")
+        let error = Goaway(code: NoError, description: "bye")
 
         // Act
-        let value = client.transport_error_to_string(error)
+        let value = transport_error_to_string(error)
 
         // Assert
         value
@@ -336,30 +298,27 @@ pub fn tests() -> TestSuite {
       it("formats the name of every HTTP/2 error code", fn() {
         // Arrange
         let codes = [
-          client.NoError,
-          client.ProtocolError,
-          client.InternalError,
-          client.FlowControlError,
-          client.SettingsTimeout,
-          client.StreamClosed,
-          client.FrameSizeError,
-          client.RefusedStream,
-          client.Cancel,
-          client.CompressionError,
-          client.ConnectError,
-          client.EnhanceYourCalm,
-          client.InadequateSecurity,
-          client.Http11Required,
-          client.UnknownErrorCode(name: "new_code"),
+          NoError,
+          ProtocolError,
+          InternalError,
+          FlowControlError,
+          SettingsTimeout,
+          StreamClosed,
+          FrameSizeError,
+          RefusedStream,
+          Cancel,
+          CompressionError,
+          ConnectError,
+          EnhanceYourCalm,
+          InadequateSecurity,
+          Http11Required,
+          UnknownErrorCode(name: "new_code"),
         ]
 
         // Act
         let value =
           list.map(codes, fn(code) {
-            client.transport_error_to_string(client.StreamReset(
-              code: code,
-              description: "x",
-            ))
+            transport_error_to_string(StreamReset(code: code, description: "x"))
           })
 
         // Assert
@@ -387,13 +346,10 @@ pub fn tests() -> TestSuite {
       it("formats ConnectionError", fn() {
         // Arrange
         let error =
-          client.ConnectionError(
-            code: client.ProtocolError,
-            description: "bad frame",
-          )
+          ConnectionError(code: ProtocolError, description: "bad frame")
 
         // Act
-        let value = client.transport_error_to_string(error)
+        let value = transport_error_to_string(error)
 
         // Assert
         value
@@ -405,10 +361,10 @@ pub fn tests() -> TestSuite {
       }),
       it("formats RemoteClosed", fn() {
         // Arrange
-        let error = client.RemoteClosed
+        let error = RemoteClosed
 
         // Act
-        let value = client.transport_error_to_string(error)
+        let value = transport_error_to_string(error)
 
         // Assert
         value
@@ -420,10 +376,10 @@ pub fn tests() -> TestSuite {
       }),
       it("formats TimedOut", fn() {
         // Arrange
-        let error = client.TimedOut(timeout_ms: 5000)
+        let error = TimedOut(timeout_ms: 5000)
 
         // Act
-        let value = client.transport_error_to_string(error)
+        let value = transport_error_to_string(error)
 
         // Assert
         value
@@ -433,10 +389,10 @@ pub fn tests() -> TestSuite {
       }),
       it("formats ProcessDown", fn() {
         // Arrange
-        let error = client.ProcessDown(reason: "noproc")
+        let error = ProcessDown(reason: "noproc")
 
         // Act
-        let value = client.transport_error_to_string(error)
+        let value = transport_error_to_string(error)
 
         // Assert
         value
@@ -446,10 +402,10 @@ pub fn tests() -> TestSuite {
       }),
       it("formats ConnectFailed", fn() {
         // Arrange
-        let error = client.ConnectFailed(reason: "Connection refused")
+        let error = ConnectFailed(reason: "Connection refused")
 
         // Act
-        let value = client.transport_error_to_string(error)
+        let value = transport_error_to_string(error)
 
         // Assert
         value
@@ -461,10 +417,10 @@ pub fn tests() -> TestSuite {
       }),
       it("formats Unexpected", fn() {
         // Arrange
-        let error = client.Unexpected(raw: "{weird}")
+        let error = Unexpected(raw: "{weird}")
 
         // Act
-        let value = client.transport_error_to_string(error)
+        let value = transport_error_to_string(error)
 
         // Assert
         value
@@ -477,14 +433,14 @@ pub fn tests() -> TestSuite {
       it("formats an HttpFailure with its status and body", fn() {
         // Arrange
         let failure =
-          client.HttpFailure(
-            response: client.HttpResponse(status: 404, headers: [], body: <<
+          HttpFailure(
+            response: HttpResponse(status: 404, headers: [], body: <<
               "not found",
             >>),
           )
 
         // Act
-        let value = client.stream_failure_to_string(failure)
+        let value = stream_failure_to_string(failure)
 
         // Assert
         value
@@ -494,11 +450,10 @@ pub fn tests() -> TestSuite {
       }),
       it("formats a TransportFailure with its transport error", fn() {
         // Arrange
-        let failure =
-          client.TransportFailure(error: client.TimedOut(timeout_ms: 5000))
+        let failure = TransportFailure(error: TimedOut(timeout_ms: 5000))
 
         // Act
-        let value = client.stream_failure_to_string(failure)
+        let value = stream_failure_to_string(failure)
 
         // Assert
         value
@@ -508,4 +463,15 @@ pub fn tests() -> TestSuite {
       }),
     ]),
   ])
+}
+
+fn get_error_content_type(error: SendError) -> Result(String, Nil) {
+  case error {
+    ResponseError(response) ->
+      find(response.headers, fn(header) {
+        lowercase(header.name) == "content-type"
+      })
+      |> result.map(fn(header) { header.value })
+    RequestError(_) -> Error(Nil)
+  }
 }

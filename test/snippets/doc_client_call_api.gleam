@@ -1,14 +1,16 @@
-import dream_http_client/client.{add_header, host, path, port, scheme, send}
-import gleam/http
-import gleam/result
+import dream_http_client/client.{
+  type SendError, add_header, host, new, path, port, scheme, send,
+}
+import gleam/http.{Http}
+import gleam/result.{map}
 
-pub fn call_api(token: String) -> Result(BitArray, client.SendError) {
-  client.new()
-  |> scheme(http.Http)
+pub fn call_api(token: String) -> Result(BitArray, SendError) {
+  new()
+  |> scheme(Http)
   |> host("localhost")
   |> port(9876)
   |> path("/text")
   |> add_header("Authorization", "Bearer " <> token)
   |> send()
-  |> result.map(fn(response) { response.body })
+  |> map(fn(response) { response.body })
 }

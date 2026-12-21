@@ -7,7 +7,7 @@ import dream_http_client/client.{
   RefusedStream, RemoteClosed, RequestError, ResponseError, StreamReset,
   TimedOut, transport_error_to_string,
 }
-import gleam/int
+import gleam/int.{to_string}
 
 pub type Outcome {
   /// The server answered with a status below 400.
@@ -27,7 +27,7 @@ pub fn classify(result: Result(HttpResponse, SendError)) -> Outcome {
 }
 
 fn classify_status(response: HttpResponse) -> Outcome {
-  let reason = "HTTP " <> int.to_string(response.status)
+  let reason = "HTTP " <> to_string(response.status)
   case response.status {
     408 | 429 | 500 | 502 | 503 | 504 -> TryLater(reason: reason)
     _ -> GiveUp(reason: reason)
@@ -36,6 +36,10 @@ fn classify_status(response: HttpResponse) -> Outcome {
 
 fn classify_transport(error: TransportError) -> Outcome {
   let reason = transport_error_to_string(error)
+  classify_reason(error, reason)
+}
+
+fn classify_reason(error: TransportError, reason: String) -> Outcome {
   case error {
     ConnectFailed(..) | TimedOut(..) | RemoteClosed | Goaway(..) ->
       TryLater(reason: reason)

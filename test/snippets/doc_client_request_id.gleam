@@ -1,19 +1,20 @@
-import dream_http_client/client
-import gleam/erlang/process
-import gleam/http
-import gleam/result
+import dream_http_client/client.{
+  host, new, path, port, scheme, start_inbox_stream, stop_stream,
+}
+import gleam/erlang/process.{new_subject, receive}
+import gleam/http.{Http}
 
 pub fn first_message_is_ours() -> Result(Bool, String) {
-  let inbox = process.new_subject()
+  let inbox = new_subject()
   let request =
-    client.new()
-    |> client.scheme(http.Http)
-    |> client.host("localhost")
-    |> client.port(9876)
-    |> client.path("/stream/fast")
-  use request_id <- result.try(client.stream_to(request, inbox))
-  let first_message = process.receive(inbox, 5000)
-  client.cancel_stream(request_id)
+    new()
+    |> scheme(Http)
+    |> host("localhost")
+    |> port(9876)
+    |> path("/stream/fast")
+  let request_id = start_inbox_stream(request, inbox)
+  let first_message = receive(inbox, 5000)
+  stop_stream(request_id)
   case first_message {
     // Every message of the stream carries the id that stream_to returned
     Ok(message) -> Ok(message.request_id == request_id)

@@ -5,25 +5,25 @@
 //// from each response before it saves them.
 
 import dream_http_client/recorder.{
-  type Recorder, directory, mode, request_transformer, response_transformer,
-  start,
+  type Mode, type Recorder, type RecorderError, directory, mode, new,
+  set_request_transformer, set_response_transformer, start,
 }
 import dream_http_client/recording.{
   type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
   StreamingResponse,
 }
-import gleam/list
-import gleam/string
+import gleam/list.{filter}
+import gleam/string.{lowercase}
 
 pub fn start_scrubbing_recorder(
-  recorder_mode: recorder.Mode,
+  recorder_mode: Mode,
   recordings: String,
-) -> Result(Recorder, String) {
-  recorder.new()
+) -> Result(Recorder, RecorderError) {
+  new()
   |> directory(recordings)
   |> mode(recorder_mode)
-  |> request_transformer(drop_authorization)
-  |> response_transformer(drop_cookies)
+  |> set_request_transformer(drop_authorization)
+  |> set_response_transformer(drop_cookies)
   |> start()
 }
 
@@ -32,8 +32,8 @@ pub fn start_scrubbing_recorder(
 pub fn drop_authorization(request: RecordedRequest) -> RecordedRequest {
   RecordedRequest(
     ..request,
-    headers: list.filter(request.headers, fn(header) {
-      string.lowercase(header.0) != "authorization"
+    headers: filter(request.headers, fn(header) {
+      lowercase(header.0) != "authorization"
     }),
   )
 }
@@ -62,5 +62,5 @@ pub fn drop_cookies(
 fn without_cookies(
   headers: List(#(String, String)),
 ) -> List(#(String, String)) {
-  list.filter(headers, fn(header) { string.lowercase(header.0) != "set-cookie" })
+  filter(headers, fn(header) { lowercase(header.0) != "set-cookie" })
 }

@@ -5,13 +5,19 @@
 
 import dream_http_client/client.{
   type ClientRequest, type RequestId, type StreamMessage, Chunk, StreamEnd,
-  StreamError, StreamStart, cancel_stream, stream_failure_to_string, stream_to,
+  StreamError, StreamStart, start_inbox_stream, stop_stream,
+  stream_failure_to_string,
 }
-import gleam/bit_array
-import gleam/erlang/process.{type Subject}
+import gleam/bit_array.{byte_size}
+import gleam/erlang/process.{
+  type Subject, new_selector, new_subject, select, select_map, send,
+}
 import gleam/option.{type Option, None, Some}
-import gleam/otp/actor
-import gleam/result
+import gleam/otp/actor.{
+  type Initialised, type Next, type StartError, call, continue, initialised,
+  new_with_initialiser, on_message, returning, selecting, start,
+}
+import gleam/result.{map}
 
 /// Every message the actor handles: the messages of its stream, and the
 /// messages of the rest of your program.
@@ -31,49 +37,48 @@ type State {
 
 pub fn start_tracker(
   request: ClientRequest,
-) -> Result(Subject(Message), actor.StartError) {
-  actor.new_with_initialiser(1000, fn(self) { initialise(self, request) })
-  |> actor.on_message(handle_message)
-  |> actor.start
-  |> result.map(fn(started) { started.data })
+) -> Result(Subject(Message), StartError) {
+  new_with_initialiser(1000, fn(self) { initialise(self, request) })
+  |> on_message(handle_message)
+  |> start
+  |> map(fn(started) { started.data })
+}
+
+/// Asks the tracker for its progress. The actor answers between two stream
+/// messages, so the answer comes at once while the stream runs.
+pub fn progress(tracker: Subject(Message)) -> Progress {
+  call(tracker, 1000, GetProgress)
+}
+
+/// Stops the stream. No message of the stream reaches the actor after this.
+pub fn cancel(tracker: Subject(Message)) -> Nil {
+  send(tracker, Cancel)
 }
 
 fn initialise(
   self: Subject(Message),
   request: ClientRequest,
-) -> Result(actor.Initialised(State, Message, Subject(Message)), String) {
-  let inbox = process.new_subject()
+) -> Result(Initialised(State, Message, Subject(Message)), String) {
+  let inbox = new_subject()
   // The actor calls stream_to, so the actor owns the stream
-  use request_id <- result.map(stream_to(request, inbox))
+  let request_id = start_inbox_stream(request, inbox)
   let selector =
-    process.new_selector()
-    |> process.select(self)
-    |> process.select_map(inbox, FromStream)
+    new_selector()
+    |> select(self)
+    |> select_map(inbox, FromStream)
   let progress = Progress(bytes: 0, chunks: 0, finished: False, failure: None)
-  actor.initialised(State(request_id: request_id, progress: progress))
-  |> actor.selecting(selector)
-  |> actor.returning(self)
+  initialised(State(request_id: request_id, progress: progress))
+  |> selecting(selector)
+  |> returning(self)
+  |> Ok
 }
 
-fn handle_message(
-  state: State,
-  message: Message,
-) -> actor.Next(State, Message) {
+fn handle_message(state: State, message: Message) -> Next(State, Message) {
   case message {
     FromStream(message: stream_message) ->
-      actor.continue(
-        State(..state, progress: update(state.progress, stream_message)),
-      )
-    GetProgress(reply_to: reply_to) -> {
-      process.send(reply_to, state.progress)
-      actor.continue(state)
-    }
-    Cancel -> {
-      cancel_stream(state.request_id)
-      let progress =
-        Progress(..state.progress, finished: True, failure: Some("Cancelled"))
-      actor.continue(State(..state, progress: progress))
-    }
+      continue(State(..state, progress: update(state.progress, stream_message)))
+    GetProgress(reply_to: reply_to) -> send_progress(state, reply_to)
+    Cancel -> stop_download(state)
   }
 }
 
@@ -83,7 +88,7 @@ fn update(progress: Progress, message: StreamMessage) -> Progress {
     Chunk(data: data, ..) ->
       Progress(
         ..progress,
-        bytes: progress.bytes + bit_array.byte_size(data),
+        bytes: progress.bytes + byte_size(data),
         chunks: progress.chunks + 1,
       )
     StreamEnd(..) -> Progress(..progress, finished: True)
@@ -96,13 +101,17 @@ fn update(progress: Progress, message: StreamMessage) -> Progress {
   }
 }
 
-/// Asks the tracker for its progress. The actor answers between two stream
-/// messages, so the answer comes at once while the stream runs.
-pub fn progress(tracker: Subject(Message)) -> Progress {
-  actor.call(tracker, 1000, GetProgress)
+fn send_progress(
+  state: State,
+  reply_to: Subject(Progress),
+) -> Next(State, Message) {
+  send(reply_to, state.progress)
+  continue(state)
 }
 
-/// Stops the stream. No message of the stream reaches the actor after this.
-pub fn cancel(tracker: Subject(Message)) -> Nil {
-  process.send(tracker, Cancel)
+fn stop_download(state: State) -> Next(State, Message) {
+  stop_stream(state.request_id)
+  let progress =
+    Progress(..state.progress, finished: True, failure: Some("Cancelled"))
+  continue(State(..state, progress: progress))
 }

@@ -6,17 +6,19 @@
 import dream_http_client/client.{
   host, path, port, recorder as with_recorder, scheme,
 }
-import dream_http_client/matching
-import dream_http_client/recorder.{directory, mode, start}
-import dream_http_client/recording.{Chunk, RecordedRequest, StreamingResponse}
-import dream_http_client/storage
-import dream_mock_server/server
+import dream_http_client/matching.{get_request_key}
+import dream_http_client/recorder.{Playback, directory, mode, start}
+import dream_http_client/recording.{
+  Chunk, RecordedRequest, Recording, StreamingResponse,
+}
+import dream_http_client/storage.{save_recording_immediately}
+import dream_mock_server/server.{stop}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/http
+import gleam/http.{Get, Http, Https}
 import gleam/option.{None}
-import simplifile
+import simplifile.{create_directory_all, delete}
 import snippets/guide_streaming_json_lines.{print_events}
 
 const mock_port = 19_970
@@ -28,14 +30,14 @@ pub fn tests() -> TestSuite {
       let assert Ok(mock) = server.start(mock_port)
       let request =
         client.new()
-        |> scheme(http.Http)
+        |> scheme(Http)
         |> host("localhost")
         |> port(mock_port)
         |> path("/stream/json")
 
       // Act
       let printed = print_events(request)
-      server.stop(mock)
+      stop(mock)
 
       // Assert
       printed
@@ -47,13 +49,13 @@ pub fn tests() -> TestSuite {
       // Arrange
       // Start from an empty directory of recordings
       let recordings = "build/guide_streaming_recordings"
-      let assert Ok(Nil) = simplifile.create_directory_all(recordings)
-      let assert Ok(Nil) = simplifile.delete(recordings)
+      let assert Ok(Nil) = create_directory_all(recordings)
+      let assert Ok(Nil) = delete(recordings)
       let split_line =
-        recording.Recording(
+        Recording(
           request: RecordedRequest(
-            method: http.Get,
-            scheme: http.Https,
+            method: Get,
+            scheme: Https,
             host: "api.example.com",
             port: None,
             path: "/events",
@@ -66,15 +68,15 @@ pub fn tests() -> TestSuite {
             Chunk(data: <<"age\":\"second\"}\n">>, delay_ms: 0),
           ]),
         )
-      let key =
-        matching.request_key(
-          method: True,
-          url: True,
-          headers: False,
-          body: False,
-        )
+      let key = get_request_key(
+        _,
+        method: True,
+        url: True,
+        headers: False,
+        body: False,
+      )
       let assert Ok(Nil) =
-        storage.save_recording_immediately(
+        save_recording_immediately(
           recordings,
           split_line,
           key(split_line.request),
@@ -82,7 +84,7 @@ pub fn tests() -> TestSuite {
       let assert Ok(playback) =
         recorder.new()
         |> directory(recordings)
-        |> mode(recorder.Playback)
+        |> mode(Playback)
         |> start()
       let request =
         client.new()

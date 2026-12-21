@@ -1,30 +1,33 @@
-import dream_http_client/client
-import dream_http_client/recorder.{directory, mode, start}
-import gleam/http
-import gleam/result
-import gleam/string
+import dream_http_client/client.{host, path, port, scheme, send}
+import dream_http_client/recorder.{
+  Record, directory, format_recorder_error, mode, start, stop,
+}
+import gleam/http.{Http}
+import gleam/result.{map_error, try}
+import gleam/string.{inspect}
 
 pub fn record_and_stop(mocks_directory: String) -> Result(Nil, String) {
   // Record mode
-  use rec <- result.try(
+  use rec <- try(
     recorder.new()
     |> directory(mocks_directory)
-    |> mode(recorder.Record)
-    |> start(),
+    |> mode(Record)
+    |> start()
+    |> map_error(format_recorder_error),
   )
 
   // Use the recorder with requests
-  use _response <- result.try(
+  use _response <- try(
     client.new()
-    |> client.scheme(http.Http)
-    |> client.host("localhost")
-    |> client.port(9876)
-    |> client.path("/text")
+    |> scheme(Http)
+    |> host("localhost")
+    |> port(9876)
+    |> path("/text")
     |> client.recorder(rec)
-    |> client.send()
-    |> result.map_error(string.inspect),
+    |> send()
+    |> map_error(inspect),
   )
 
   // Cleanup (optional: the recordings are already saved)
-  recorder.stop(rec)
+  stop(rec) |> map_error(format_recorder_error)
 }

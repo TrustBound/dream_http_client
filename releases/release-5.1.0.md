@@ -11,6 +11,10 @@ fully transparent.
 
 ---
 
+## Key Highlights
+
+Compressed responses are decoded automatically.
+
 ## Feature: Transparent gzip/deflate compression
 
 The client now automatically handles compressed HTTP responses:
@@ -142,7 +146,11 @@ let assert Ok(_handle) = client.start_stream(req)
 
 ---
 
-## Test coverage
+## What's New
+
+The client supports gzip and deflate and handles a complete response on a streaming request.
+
+## Testing
 
 34 new tests total (168 tests pass across the entire suite):
 

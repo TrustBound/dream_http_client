@@ -1,23 +1,26 @@
 import dream_http_client/client.{host, path, port, recorder, scheme, send}
-import dream_http_client/recorder.{directory, mode, start}
-import gleam/http
-import gleam/result
-import gleam/string
+import dream_http_client/recorder.{
+  Record, directory, format_recorder_error, mode, start,
+}
+import gleam/http.{Http}
+import gleam/result.{map, map_error, try}
+import gleam/string.{inspect}
 
 pub fn record_call(mocks_directory: String) -> Result(BitArray, String) {
-  use rec <- result.try(
+  use rec <- try(
     recorder.new()
     |> directory(mocks_directory)
-    |> mode(recorder.Record)
-    |> start(),
+    |> mode(Record)
+    |> start()
+    |> map_error(format_recorder_error),
   )
   client.new()
-  |> scheme(http.Http)
+  |> scheme(Http)
   |> host("localhost")
   |> port(9876)
   |> path("/text")
   |> recorder(rec)
   |> send()
-  |> result.map(fn(response) { response.body })
-  |> result.map_error(string.inspect)
+  |> map(fn(response) { response.body })
+  |> map_error(inspect)
 }

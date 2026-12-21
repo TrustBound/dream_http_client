@@ -14,6 +14,7 @@
 %% - A retired connection (after a GOAWAY or a stale-connection error) gets
 %%   no new request. The pool closes it when its last lease ends.
 
+-export([terminate_connection/1]).
 -export([start_link/0, ensure_connection/4, release/1, release_paused/1, abandon/1, refuse/1,
          retire/1, idle_timeout_changed/0, stop_connection/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
@@ -171,7 +172,7 @@ handle_info({gun_notify, ConnPid, settings_changed, Settings}, State = #{limits 
     {noreply, serve_waiting(State#{limits := maps:merge(Limits, maps:from_list(Updated))})};
 
 handle_info({waiter_timeout, Request}, State = #{waiting := Waiting}) ->
-    {TimedOut, Rest} = lists:partition(fun(Waiter) -> Waiter =:= Request end, Waiting),
+    {TimedOut, Rest} = split_waiters(Waiting, Request, [], []),
     [gen_server:reply(From, {error, {pool_timeout, maps:get(request_timeout, GunOpts)}})
      || #{from := From, gun_opts := GunOpts} <- TimedOut],
     {noreply, State#{waiting := Rest}};
@@ -398,7 +399,7 @@ await_limit(ConnPid, http2, Deadline) ->
 %% process, because it waits for gun to stop. When gun stopped first, or
 %% does not stop in time, gun:close/1 makes sure that it is gone.
 stop_connection(ConnPid) ->
-    proc_lib:spawn(fun() -> terminate_connection(ConnPid) end),
+    proc_lib:spawn(?MODULE, terminate_connection, [ConnPid]),
     ok.
 
 terminate_connection(ConnPid) ->
@@ -419,16 +420,19 @@ schedule_idle_check() ->
 reap_idle_connections(#{leases := Leases, last_used := LastUsed}) ->
     IdleTimeout = get_idle_timeout(),
     Now = erlang:monotonic_time(millisecond),
-    lists:foreach(fun({_Key, ConnPid, _MonRef, _Protocol, Opened}) ->
-        Used = maps:get(ConnPid, LastUsed, Opened),
-        case Now - Used > IdleTimeout andalso lease_count(ConnPid, Leases) =:= 0 of
-            true ->
-                stop_connection(ConnPid),
-                ets:match_delete(?TABLE, {'_', ConnPid, '_', '_', '_'});
-            false ->
-                ok
-        end
-    end, ets:tab2list(?TABLE)).
+    [reap_connection(Entry, LastUsed, Now, IdleTimeout, Leases)
+     || Entry <- ets:tab2list(?TABLE)],
+    ok.
+
+reap_connection({_Key, ConnPid, _MonRef, _Protocol, Opened}, LastUsed, Now, IdleTimeout, Leases) ->
+    Used = maps:get(ConnPid, LastUsed, Opened),
+    case Now - Used > IdleTimeout andalso lease_count(ConnPid, Leases) =:= 0 of
+        true ->
+            stop_connection(ConnPid),
+            ets:match_delete(?TABLE, {'_', ConnPid, '_', '_', '_'});
+        false ->
+            ok
+    end.
 
 log_gun_down(ConnPid, Protocol, Reason, Killed) ->
     case is_expected_disconnect(Reason, Killed) of
@@ -471,3 +475,10 @@ get_idle_timeout() ->
             60000
     end.
 
+
+split_waiters([], _Request, Expired, Remaining) ->
+    {lists:reverse(Expired), lists:reverse(Remaining)};
+split_waiters([Request | Rest], Request, Expired, Remaining) ->
+    split_waiters(Rest, Request, [Request | Expired], Remaining);
+split_waiters([Other | Rest], Request, Expired, Remaining) ->
+    split_waiters(Rest, Request, Expired, [Other | Remaining]).

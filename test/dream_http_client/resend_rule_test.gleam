@@ -8,28 +8,33 @@
 //// only once. The server counts the requests it read.
 
 import dream_http_client/client.{
-  type SendError, type StreamFailure, type StreamMessage, ProcessDown,
-  RemoteClosed, RequestError, StreamError, TransportFailure,
+  type ClientRequest, type HttpResponse, type SendError, type StreamFailure,
+  type StreamMessage, Goaway, Http2Only, NoError, ProcessDown, RemoteClosed,
+  RequestError, StreamError, TransportFailure, body, protocols,
+  set_error_handler, start_inbox_stream, start_stream, stream_yielder, timeout,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/edge_server
+import fixtures/edge_server.{
+  lose_connections, requests_received, stop_connections, suspend_connections,
+  with,
+}
 import gleam/bytes_tree.{type BytesTree}
-import gleam/erlang/process
-import gleam/http
+import gleam/erlang/process.{type Subject, new_subject, receive, spawn}
+import gleam/http.{type Method, Delete, Get, Patch, Post, Put}
 import gleam/result
-import gleam/yielder
+import gleam/yielder.{take, to_list}
 
 pub fn tests() -> TestSuite {
   describe("sending a request again after the connection closed", [
     group("send", [
       it("sends a POST once", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = send_and_count(port, http.Post)
+        let outcome = send_and_count(port, Post)
 
         // Assert
         outcome
@@ -39,10 +44,10 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a PATCH once", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = send_and_count(port, http.Patch)
+        let outcome = send_and_count(port, Patch)
 
         // Assert
         outcome
@@ -52,48 +57,48 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a POST once when its connection process stopped", fn() {
         // Arrange
-        use port <- edge_server.with("silent")
-        let results = process.new_subject()
-        let post = request(port, http.Post) |> client.timeout(600)
-        process.spawn(fn() { process.send(results, client.send(post)) })
-        let stopped = edge_server.stop_connections(port)
+        use port <- with("silent")
+        let results = new_subject()
+        let post = request(port, Post) |> timeout(600)
+        spawn(fn() { process.send(results, client.send(post)) })
+        let stopped = stop_connections(port)
 
         // Act
-        let result = process.receive(results, 5000)
+        let result = receive(results, 5000)
 
         // Assert
-        #(stopped, result, edge_server.requests_received(port))
+        #(stopped, result, requests_received(port))
         |> should
         |> be_equal(#(1, Ok(Error(RequestError(ProcessDown("shutdown")))), 1))
         |> or_fail_with("A POST on a stopped connection must not be sent again")
       }),
       it("sends a POST again when gun stopped before it took the request", fn() {
         // Arrange
-        use port <- edge_server.with("empty")
+        use port <- with("empty")
         let _ = client.send(edge_server.request(port))
-        let suspended = edge_server.suspend_connections(port)
-        let results = process.new_subject()
-        let post = request(port, http.Post)
-        process.spawn(fn() {
+        let suspended = suspend_connections(port)
+        let results = new_subject()
+        let post = request(port, Post)
+        spawn(fn() {
           process.send(results, post |> client.send() |> result.map(status))
         })
-        let lost = edge_server.lose_connections(port)
+        let lost = lose_connections(port)
 
         // Act
-        let result = process.receive(results, 5000)
+        let result = receive(results, 5000)
 
         // Assert
-        #(suspended, lost, result, edge_server.requests_received(port))
+        #(suspended, lost, result, requests_received(port))
         |> should
         |> be_equal(#(1, 1, Ok(Ok(200)), 2))
         |> or_fail_with("A request that gun never took should be sent again")
       }),
       it("sends a GET twice", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = send_and_count(port, http.Get)
+        let outcome = send_and_count(port, Get)
 
         // Assert
         outcome
@@ -103,10 +108,10 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a PUT twice", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = send_and_count(port, http.Put)
+        let outcome = send_and_count(port, Put)
 
         // Assert
         outcome
@@ -116,10 +121,10 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a DELETE twice", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = send_and_count(port, http.Delete)
+        let outcome = send_and_count(port, Delete)
 
         // Assert
         outcome
@@ -131,10 +136,10 @@ pub fn tests() -> TestSuite {
     group("stream_yielder", [
       it("sends a POST once", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = yield_and_count(port, http.Post)
+        let outcome = yield_and_count(port, Post)
 
         // Assert
         outcome
@@ -144,10 +149,10 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a GET twice", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = yield_and_count(port, http.Get)
+        let outcome = yield_and_count(port, Get)
 
         // Assert
         outcome
@@ -159,10 +164,10 @@ pub fn tests() -> TestSuite {
     group("start_stream", [
       it("sends a POST once", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = start_stream_and_count(port, http.Post)
+        let outcome = start_stream_and_count(port, Post)
 
         // Assert
         outcome
@@ -172,10 +177,10 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a GET twice", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = start_stream_and_count(port, http.Get)
+        let outcome = start_stream_and_count(port, Get)
 
         // Assert
         outcome
@@ -187,10 +192,10 @@ pub fn tests() -> TestSuite {
     group("stream_to", [
       it("sends a POST once", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = stream_to_and_count(port, http.Post)
+        let outcome = stream_to_and_count(port, Post)
 
         // Assert
         outcome
@@ -200,10 +205,10 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a GET twice", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
 
         // Act
-        let outcome = stream_to_and_count(port, http.Get)
+        let outcome = stream_to_and_count(port, Get)
 
         // Assert
         outcome
@@ -215,10 +220,10 @@ pub fn tests() -> TestSuite {
     group("HTTP/2", [
       it("sends a POST once when the connection closed", fn() {
         // Arrange
-        use port <- edge_server.with("h2_close")
+        use port <- with("h2_close")
 
         // Act
-        let outcome = send_http2_and_count(port, http.Post)
+        let outcome = send_http2_and_count(port, Post)
 
         // Assert
         outcome
@@ -228,10 +233,10 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a GET twice when the connection closed", fn() {
         // Arrange
-        use port <- edge_server.with("h2_close")
+        use port <- with("h2_close")
 
         // Act
-        let outcome = send_http2_and_count(port, http.Get)
+        let outcome = send_http2_and_count(port, Get)
 
         // Assert
         outcome
@@ -241,18 +246,18 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a POST again after a GOAWAY that did not keep it", fn() {
         // Arrange
-        use port <- edge_server.with("h2_goaway")
+        use port <- with("h2_goaway")
 
         // Act
-        let outcome = send_http2_and_count(port, http.Post)
+        let outcome = send_http2_and_count(port, Post)
 
         // Assert
         outcome
         |> should
         |> be_equal(#(
           Error(
-            RequestError(client.Goaway(
-              code: client.NoError,
+            RequestError(Goaway(
+              code: NoError,
               description: "The connection is going away.",
             )),
           ),
@@ -262,12 +267,12 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a POST again after REFUSED_STREAM", fn() {
         // Arrange
-        use port <- edge_server.with("h2s_refuse_first")
+        use port <- with("h2s_refuse_first")
 
         // Act
         let outcome =
-          request(port, http.Post)
-          |> client.protocols(client.Http2Only)
+          request(port, Post)
+          |> protocols(Http2Only)
           |> client.send()
           |> result.map(fn(response) { #(response.status, response.body) })
 
@@ -281,85 +286,76 @@ pub fn tests() -> TestSuite {
   ])
 }
 
-fn request(port: Int, method: http.Method) -> client.ClientRequest {
+fn request(port: Int, method: Method) -> ClientRequest {
   edge_server.request(port)
   |> client.method(method)
-  |> client.body("order=42")
+  |> body("order=42")
 }
 
-fn status(response: client.HttpResponse) -> Int {
+fn status(response: HttpResponse) -> Int {
   response.status
 }
 
-fn send_and_count(
-  port: Int,
-  method: http.Method,
-) -> #(Result(Int, SendError), Int) {
+fn send_and_count(port: Int, method: Method) -> #(Result(Int, SendError), Int) {
   let result =
     request(port, method)
     |> client.send()
     |> result.map(fn(response) { response.status })
-  #(result, edge_server.requests_received(port))
+  #(result, requests_received(port))
 }
 
 fn send_http2_and_count(
   port: Int,
-  method: http.Method,
+  method: Method,
 ) -> #(Result(Int, SendError), Int) {
   let result =
     request(port, method)
-    |> client.protocols(client.Http2Only)
+    |> protocols(Http2Only)
     |> client.send()
     |> result.map(fn(response) { response.status })
-  #(result, edge_server.requests_received(port))
+  #(result, requests_received(port))
 }
 
 fn yield_and_count(
   port: Int,
-  method: http.Method,
+  method: Method,
 ) -> #(List(Result(BytesTree, StreamFailure)), Int) {
   let items =
     request(port, method)
-    |> client.stream_yielder()
-    |> yielder.take(5)
-    |> yielder.to_list()
-  #(items, edge_server.requests_received(port))
+    |> stream_yielder()
+    |> take(5)
+    |> to_list()
+  #(items, requests_received(port))
 }
 
 fn start_stream_and_count(
   port: Int,
-  method: http.Method,
+  method: Method,
 ) -> #(Result(StreamFailure, Nil), Int) {
-  let failures = process.new_subject()
-  let started =
+  let failures = new_subject()
+  let _started =
     request(port, method)
-    |> client.on_stream_error(fn(failure) { process.send(failures, failure) })
-    |> client.start_stream()
-  let failure = case started {
-    Ok(_handle) -> process.receive(failures, 5000)
-    Error(_reason) -> Error(Nil)
-  }
-  #(failure, edge_server.requests_received(port))
+    |> set_error_handler(fn(failure) { process.send(failures, failure) })
+    |> start_stream()
+  let failure = receive(failures, 5000)
+  #(failure, requests_received(port))
 }
 
 fn stream_to_and_count(
   port: Int,
-  method: http.Method,
+  method: Method,
 ) -> #(Result(StreamFailure, Nil), Int) {
-  let inbox = process.new_subject()
-  let started = request(port, method) |> client.stream_to(inbox)
-  let failure = case started {
-    Ok(_request_id) -> receive_failure(inbox)
-    Error(_reason) -> Error(Nil)
-  }
-  #(failure, edge_server.requests_received(port))
+  let inbox = new_subject()
+  let _started = request(port, method) |> start_inbox_stream(inbox)
+  let failure = receive_failure(inbox)
+  #(failure, requests_received(port))
 }
 
 /// Receives messages until the stream fails or ends.
 fn receive_failure(
-  inbox: process.Subject(StreamMessage),
+  inbox: Subject(StreamMessage),
 ) -> Result(StreamFailure, Nil) {
-  case process.receive(inbox, 5000) {
+  case receive(inbox, 5000) {
     Ok(StreamError(error: failure, ..)) -> Ok(failure)
     Ok(_other) -> receive_failure(inbox)
     Error(Nil) -> Error(Nil)

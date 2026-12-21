@@ -25,7 +25,7 @@ down_reported_when_stopped() ->
     ok = await_message_count(ConnPid, 1),
     %% Stopping can wait for the connection to stop, so it runs in a process
     %% of its own while the connection is suspended.
-    spawn(fun() -> dream_http_conn_manager:stop_connection(ConnPid) end),
+    spawn(dream_http_conn_manager, stop_connection, [ConnPid]),
     timer:sleep(100),
     %% An exit signal stops even a suspended process, so the connection can
     %% be gone here.
@@ -41,7 +41,7 @@ down_reported_when_stopped() ->
 %% Stops a connection that already stopped. Returns true when that does not
 %% crash the caller.
 stop_stopped_connection() ->
-    Pid = spawn(fun() -> ok end),
+    Pid = spawn(fun finish/0),
     MonitorRef = erlang:monitor(process, Pid),
     receive {'DOWN', MonitorRef, process, Pid, _} -> ok end,
     dream_http_conn_manager:stop_connection(Pid),
@@ -53,3 +53,5 @@ await_message_count(Pid, Count) ->
         {message_queue_len, Length} when Length >= Count -> ok;
         _ -> timer:sleep(5), await_message_count(Pid, Count)
     end.
+
+finish() -> ok.

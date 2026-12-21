@@ -5,8 +5,8 @@
 import dream_http_client/client.{
   type ClientRequest, type HttpResponse, type SendError, path, query, send,
 }
-import gleam/int
-import gleam/uri
+import gleam/int.{to_string}
+import gleam/uri.{query_to_string}
 
 pub fn search_todos(
   api: ClientRequest,
@@ -14,7 +14,7 @@ pub fn search_todos(
   page: Int,
 ) -> Result(HttpResponse, SendError) {
   let query_string =
-    uri.query_to_string([#("q", words), #("page", int.to_string(page))])
+    query_to_string([#("q", words), #("page", to_string(page))])
 
   api
   |> path("/get")

@@ -12,7 +12,7 @@ dream_http_client 3.0.1 introduces per-file recording strategy for better perfor
 - 🗂️ **Better Organization** - Human-readable filenames with hash for uniqueness
 - ✅ **Backward Compatible** - Existing recordings still load correctly
 
-## What's Changed
+## What's New
 
 ### Per-File Recording Strategy
 

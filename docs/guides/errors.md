@@ -55,6 +55,7 @@ Here's what each `TransportError` means, and what usually helps:
 | `Goaway(code, description)` | An HTTP/2 server is shutting the connection down | Try later |
 | `ConnectionError(code, description)` | The HTTP/2 connection broke a protocol rule | Give up and report it |
 | `NoRecording(method, url, directory, nearest)` | A recorder in playback mode has no recording for this request, so the client didn't send it. `nearest` names up to 3 recordings with the same method and path, and the parts that differ | Record the request, or fix the part that differs. See [Testing with recorded responses](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/recording-and-playback.md) |
+| `RecordingFailed(cause)` | Reading, matching or persisting a recording failed | Inspect the recorder error and any nested file error before retrying |
 | `Unexpected(raw)` | Anything else, for example a redirect loop or a URL that isn't valid | Give up and report it |
 
 `transport_error_to_string(error)` turns any of them into one line for a log. The streaming functions report the same `TransportError` inside a `StreamFailure`. The [Streaming a response](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/streaming.md#step-3-handle-a-stream-that-fails) guide covers that side.
@@ -71,11 +72,13 @@ Here's what each `TransportError` means, and what usually helps:
 
 `RemoteClosed` and `ConnectionError` give `Failed`, not `Unavailable`. For both of them, the client reached the server. After `RemoteClosed`, the server can have processed the request, so a blind retry is not safe. A `ResponseError` is not a `TransportError`, because the server answered: read its status to decide what it means for your app. The message is text for developers and logs. Do not show it to the users of an app.
 
+Use `client.send_error_to_error` and `client.stream_failure_to_error` for the outer errors. Both retain the full response for an HTTP failure. For a transport failure they preserve the category and the wrapper. Use `client.body_error_to_error` for invalid UTF-8. The recorder, storage and recording modules provide `recorder_error_to_error`, `storage_error_to_error` and `json_error_to_error` for their own failures.
+
 ## Step 1: Sort a result into what to do next
 
-Most programs don't care about all nine transport errors. They care about one question: what now? This function answers it once, so the rest of your code doesn't have to:
+Most programs don't care about every transport error. They care about one question: what now? This function answers it once, so the rest of your code doesn't have to:
 
-### Sort a result into done, try later or give up <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_errors_classify.gleam#L5-L45"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Sort a result into done, try later or give up <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_errors_classify.gleam#L5-L49"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
@@ -83,7 +86,7 @@ import dream_http_client/client.{
   RefusedStream, RemoteClosed, RequestError, ResponseError, StreamReset,
   TimedOut, transport_error_to_string,
 }
-import gleam/int
+import gleam/int.{to_string}
 
 pub type Outcome {
   /// The server answered with a status below 400.
@@ -103,7 +106,7 @@ pub fn classify(result: Result(HttpResponse, SendError)) -> Outcome {
 }
 
 fn classify_status(response: HttpResponse) -> Outcome {
-  let reason = "HTTP " <> int.to_string(response.status)
+  let reason = "HTTP " <> to_string(response.status)
   case response.status {
     408 | 429 | 500 | 502 | 503 | 504 -> TryLater(reason: reason)
     _ -> GiveUp(reason: reason)
@@ -112,6 +115,10 @@ fn classify_status(response: HttpResponse) -> Outcome {
 
 fn classify_transport(error: TransportError) -> Outcome {
   let reason = transport_error_to_string(error)
+  classify_reason(error, reason)
+}
+
+fn classify_reason(error: TransportError, reason: String) -> Outcome {
   case error {
     ConnectFailed(..) | TimedOut(..) | RemoteClosed | Goaway(..) ->
       TryLater(reason: reason)
@@ -123,7 +130,7 @@ fn classify_transport(error: TransportError) -> Outcome {
 
 Here's what `classify` returns for real failures:
 
-### What classify returns <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_errors_step_1.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### What classify returns <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_errors_step_1.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 send(api |> path("/text"))                  -> Done(response)  (status 200)
@@ -141,16 +148,16 @@ The status list is a choice, not a rule. 429 (too many requests) and 503 (unavai
 Two settings decide how long a request may take:
 
 - `timeout(ms)` limits how long the client waits for the server: for the response, and between the parts of the body. When the server sends nothing for that long, the request fails with `TimedOut(ms)`. When you don't set it, the request waits up to 30 seconds.
-- `connect_timeout(ms)` limits the TCP connect. It defaults to 15 seconds, the `default_connect_timeout` of the transport configuration.
+- `set_connect_timeout(ms)` limits the TCP connect. It defaults to 15 seconds, the `set_default_connect_timeout` of the transport configuration.
 
 Set both on the request that needs them:
 
-### Wait long enough for a slow report <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_errors_timeouts.gleam#L5-L20"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Wait long enough for a slow report <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_errors_timeouts.gleam#L5-L20"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{
-  type ClientRequest, type HttpResponse, type SendError, connect_timeout, path,
-  send, timeout,
+  type ClientRequest, type HttpResponse, type SendError, path, send,
+  set_connect_timeout, timeout,
 }
 
 pub fn fetch_report(
@@ -160,7 +167,7 @@ pub fn fetch_report(
   api
   // The mock server answers /slow after 5 seconds
   |> path("/slow")
-  |> connect_timeout(2000)
+  |> set_connect_timeout(2000)
   |> timeout(wait_ms)
   |> send()
 }
@@ -168,7 +175,7 @@ pub fn fetch_report(
 
 The mock server answers `/slow` after 5 seconds, so:
 
-### A short and a long timeout <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_errors_step_2.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### A short and a long timeout <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_errors_step_2.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 fetch_report(api, 500)    -> Error(RequestError(TimedOut(500)))
@@ -181,28 +188,30 @@ A short connect timeout with a longer request timeout is a good pairing for most
 
 By default the client follows redirects, up to five in a row, and gives you the final answer. `send(api |> path("/redirect/302"))` returns status 200 with the body `Hello, World!`, which is what `/text` answers.
 
-Sometimes you want the redirect itself: to show the user where a short link goes, or to store the new location of a moved resource. Turn redirects off with `auto_redirect(False)` and read the `location` header:
+Sometimes you want the redirect itself: to show the user where a short link goes, or to store the new location of a moved resource. Turn redirects off with `set_auto_redirect(False)` and read the `location` header:
 
-### Read where a redirect points <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_errors_redirects.gleam#L5-L22"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Read where a redirect points <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_errors_redirects.gleam#L5-L24"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_http_client/client.{type ClientRequest, auto_redirect, path, send}
-import gleam/list
-import gleam/result
+import dream_http_client/client.{
+  type ClientRequest, path, send, set_auto_redirect,
+}
+import gleam/list.{find}
+import gleam/result.{map, replace_error, try}
 
 pub fn redirect_target(
   api: ClientRequest,
   from: String,
 ) -> Result(String, Nil) {
-  use response <- result.try(
+  use response <- try(
     api
     |> path(from)
-    |> auto_redirect(False)
+    |> set_auto_redirect(False)
     |> send()
-    |> result.replace_error(Nil),
+    |> replace_error(Nil),
   )
-  list.find(response.headers, fn(header) { header.name == "location" })
-  |> result.map(fn(header) { header.value })
+  find(response.headers, fn(header) { header.name == "location" })
+  |> map(fn(header) { header.value })
 }
 ```
 
@@ -214,13 +223,13 @@ A server that redirects in a loop doesn't hang your program. After five redirect
 
 A `TryLater` outcome invites a retry. Two rules make retries safe: wait longer each time, so a struggling server gets room to recover, and repeat only requests that are safe to repeat. A GET, PUT or DELETE has the same effect if it runs twice. A POST that creates an order doesn't: if the first one reached the server and only the answer got lost, a retry makes a second order.
 
-### Retry with a growing wait <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_errors_retry.gleam#L6-L35"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Retry with a growing wait <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_errors_retry.gleam#L6-L36"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 import dream_http_client/client.{type ClientRequest, get_method, send}
-import gleam/erlang/process
-import gleam/http
-import gleam/list
+import gleam/erlang/process.{sleep}
+import gleam/http.{type Method, Delete, Get, Head, Options, Put, Trace}
+import gleam/list.{contains}
 import snippets/guide_errors_classify.{type Outcome, TryLater, classify}
 
 pub fn send_with_retry(
@@ -229,10 +238,10 @@ pub fn send_with_retry(
   wait_ms: Int,
 ) -> Outcome {
   let outcome = classify(send(request))
-  let may_repeat = attempts > 1 && is_safe_to_repeat(get_method(request))
+  let may_repeat = can_retry(request, attempts)
   case outcome, may_repeat {
     TryLater(..), True -> {
-      process.sleep(wait_ms)
+      sleep(wait_ms)
       send_with_retry(request, attempts - 1, wait_ms * 2)
     }
     _, _ -> outcome
@@ -241,17 +250,18 @@ pub fn send_with_retry(
 
 /// The methods that RFC 9110 calls idempotent: sending one twice has the
 /// same effect as sending it once.
-fn is_safe_to_repeat(method: http.Method) -> Bool {
-  list.contains(
-    [http.Get, http.Head, http.Options, http.Trace, http.Put, http.Delete],
-    method,
-  )
+fn is_safe_to_repeat(method: Method) -> Bool {
+  contains([Get, Head, Options, Trace, Put, Delete], method)
+}
+
+fn can_retry(request: ClientRequest, attempts: Int) -> Bool {
+  attempts > 1 && is_safe_to_repeat(get_method(request))
 }
 ```
 
 Against a server that answers 500 every time, with 3 attempts and a first wait of 10 ms:
 
-### Retries against a server that always fails <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/outputs/guide_errors_step_4.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Retries against a server that always fails <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/outputs/guide_errors_step_4.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 send_with_retry(GET request, 3, 10)    -> TryLater("HTTP 500"), and the server got 3 requests
@@ -283,16 +293,18 @@ Errors are the part of your code that runs least often in development, so they'r
 
 Here's a test module for `classify` that covers a status to retry, a status to give up on, and a refused connection. It uses [dream_test](https://hexdocs.pm/dream_test), set up as in [Getting started](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/getting-started.md#test-your-code):
 
-### Test classify against failing servers <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/guide_errors_testing.gleam#L5-L66"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Test classify against failing servers <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_errors_testing.gleam#L5-L68"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-import dream_http_client/client.{host, path, port, scheme, send}
+import dream_http_client/client.{
+  type ClientRequest, host, new, path, port, scheme, send,
+}
 import dream_mock_server/config.{Exact, MockRoute}
-import dream_mock_server/server
+import dream_mock_server/server.{start_with_config, stop}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/http
+import gleam/http.{Http}
 import gleam/option.{None}
 import snippets/guide_errors_classify.{GiveUp, TryLater, classify}
 
@@ -301,11 +313,11 @@ pub fn tests() -> TestSuite {
     it("tries a 503 again later", fn() {
       // Arrange
       let routes = [MockRoute("/report", Exact, None, 503, "Busy")]
-      let assert Ok(mock) = server.start_with_config(19_975, routes)
+      let assert Ok(mock) = start_with_config(19_975, routes)
 
       // Act
       let outcome = classify(send(report_request(19_975)))
-      server.stop(mock)
+      stop(mock)
 
       // Assert
       outcome
@@ -316,11 +328,11 @@ pub fn tests() -> TestSuite {
     it("gives up on a 404", fn() {
       // Arrange
       let routes = [MockRoute("/report", Exact, None, 404, "No such report")]
-      let assert Ok(mock) = server.start_with_config(19_976, routes)
+      let assert Ok(mock) = start_with_config(19_976, routes)
 
       // Act
       let outcome = classify(send(report_request(19_976)))
-      server.stop(mock)
+      stop(mock)
 
       // Assert
       outcome
@@ -341,9 +353,9 @@ pub fn tests() -> TestSuite {
   ])
 }
 
-fn report_request(on_port: Int) -> client.ClientRequest {
-  client.new()
-  |> scheme(http.Http)
+fn report_request(on_port: Int) -> ClientRequest {
+  new()
+  |> scheme(Http)
   |> host("localhost")
   |> port(on_port)
   |> path("/report")
@@ -370,4 +382,4 @@ Each test that starts a server uses its own port, because tests run at the same 
 - [Streaming a response](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/streaming.md): the same errors for streams, and what a timeout means for a long stream.
 - [Controlling connections](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/connection-pools.md): how connections are reused, which is where a closed connection comes from.
 - [Settings reference](https://github.com/TrustBound/dream_http_client/blob/main/docs/guides/settings-reference.md): every timeout and its default.
-- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/client.html): `SendError`, `TransportError`, `timeout`, `connect_timeout` and `auto_redirect`.
+- [API reference on HexDocs](https://hexdocs.pm/dream_http_client/dream_http_client/client.html): `SendError`, `TransportError`, `timeout`, `set_connect_timeout` and `set_auto_redirect`.

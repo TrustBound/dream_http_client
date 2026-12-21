@@ -8,30 +8,28 @@
 //// - Normal completion: yielder returns Done (no more items)
 //// - Actual errors: yielder yields Error(reason) then Done
 
-import dream_http_client/client
+import dream_http_client/client.{stream_yielder}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/mock_server
-import gleam/bytes_tree
-import gleam/list
-import gleam/result
-import gleam/yielder
+import fixtures/mock_server.{get}
+import gleam/bytes_tree.{concat, to_bit_array}
+import gleam/list.{last}
+import gleam/result.{all, is_ok, map}
+import gleam/yielder.{to_list}
 
 pub fn tests() -> TestSuite {
   describe("client.stream_yielder completion", [
     it("yields every chunk of a fast stream and no error", fn() {
       // Arrange
-      let request = mock_server.get("/stream/fast")
+      let request = get("/stream/fast")
 
       // Act
       let body =
-        client.stream_yielder(request)
-        |> yielder.to_list
-        |> result.all
-        |> result.map(fn(chunks) {
-          bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-        })
+        stream_yielder(request)
+        |> to_list
+        |> all
+        |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
       // Assert
       body
@@ -46,14 +44,14 @@ pub fn tests() -> TestSuite {
     }),
     it("ends with an Ok chunk, not an error", fn() {
       // Arrange
-      let request = mock_server.get("/stream/fast")
+      let request = get("/stream/fast")
 
       // Act
       let last_is_ok =
-        client.stream_yielder(request)
-        |> yielder.to_list
-        |> list.last
-        |> result.map(result.is_ok)
+        stream_yielder(request)
+        |> to_list
+        |> last
+        |> map(is_ok)
 
       // Assert
       last_is_ok
@@ -63,16 +61,14 @@ pub fn tests() -> TestSuite {
     }),
     it("yields every chunk of a slow stream and no error", fn() {
       // Arrange
-      let request = mock_server.get("/stream/slow")
+      let request = get("/stream/slow")
 
       // Act
       let body =
-        client.stream_yielder(request)
-        |> yielder.to_list
-        |> result.all
-        |> result.map(fn(chunks) {
-          bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-        })
+        stream_yielder(request)
+        |> to_list
+        |> all
+        |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
       // Assert
       body

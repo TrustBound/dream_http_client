@@ -1,17 +1,28 @@
-import dream_http_client/recorder.{directory, mode, start}
-import dream_http_client/recording
-import dream_http_client/storage
+import dream_http_client/recorder.{
+  type RecorderError, Playback, Record, add_recording, directory, find_recording,
+  format_recorder_error, mode, new, start, stop,
+}
+import dream_http_client/recording.{
+  type Recording, Chunk, RecordedRequest, Recording, RecordingFile,
+  StreamingResponse, encode_recording_file,
+}
+import dream_http_client/storage.{load_recordings}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/recorded
+import fixtures/recorded.{
+  ok_response, recording_at, text_recording, text_request,
+}
 import fixtures/temp_directory
-import gleam/json
-import gleam/list
+import gleam/json.{to_string}
+import gleam/list.{sort, try_each}
 import gleam/option.{None, Some}
-import gleam/result
-import gleam/string
-import simplifile
+import gleam/result.{map, map_error, try}
+import gleam/string.{compare}
+import simplifile.{
+  type FileError, create_directory_all, delete, read_directory,
+  set_permissions_octal, write,
+}
 
 // The file name of a recording of `GET http://localhost:9876/text`.
 const text_file = "GET_localhost__text_7646ad0d38469745.json"
@@ -31,7 +42,7 @@ pub fn tests() -> TestSuite {
       it("keeps one file for a request recorded with a new response", fn() {
         // Arrange
         let path = temp_directory.path("replace_one_file")
-        let assert Ok(Nil) = record_run(path, [recorded.text_recording()])
+        let assert Ok(Nil) = record_run(path, [text_recording()])
 
         // Act
         let assert Ok(Nil) = record_run(path, [changed_text_recording()])
@@ -46,11 +57,11 @@ pub fn tests() -> TestSuite {
       it("writes the new response to that file", fn() {
         // Arrange
         let path = temp_directory.path("replace_new_content")
-        let assert Ok(Nil) = record_run(path, [recorded.text_recording()])
+        let assert Ok(Nil) = record_run(path, [text_recording()])
 
         // Act
         let assert Ok(Nil) = record_run(path, [changed_text_recording()])
-        let loaded = storage.load_recordings(path)
+        let loaded = load_recordings(path)
 
         // Assert
         loaded
@@ -61,17 +72,17 @@ pub fn tests() -> TestSuite {
       it("plays back the new response after the record run", fn() {
         // Arrange
         let path = temp_directory.path("replace_playback")
-        let assert Ok(Nil) = record_run(path, [recorded.text_recording()])
+        let assert Ok(Nil) = record_run(path, [text_recording()])
         let assert Ok(Nil) = record_run(path, [changed_text_recording()])
         let assert Ok(player) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
-        let found = recorder.find_recording(player, recorded.text_request())
-        let assert Ok(Nil) = recorder.stop(player)
+        let found = find_recording(player, text_request())
+        let assert Ok(Nil) = stop(player)
 
         // Assert
         found
@@ -97,7 +108,7 @@ pub fn tests() -> TestSuite {
       it("keeps the recording of a request that the run does not record", fn() {
         // Arrange
         let path = temp_directory.path("replace_partial_run")
-        let assert Ok(Nil) = record_run(path, [recorded.text_recording()])
+        let assert Ok(Nil) = record_run(path, [text_recording()])
 
         // Act
         let assert Ok(Nil) = record_run(path, [other_recording()])
@@ -112,8 +123,7 @@ pub fn tests() -> TestSuite {
       it("removes a file with an old name for the same request", fn() {
         // Arrange
         let path = temp_directory.path("replace_old_name")
-        let assert Ok(Nil) =
-          write_file(path, old_text_file, recorded.text_recording())
+        let assert Ok(Nil) = write_file(path, old_text_file, text_recording())
 
         // Act
         let assert Ok(Nil) = record_run(path, [changed_text_recording()])
@@ -132,7 +142,7 @@ pub fn tests() -> TestSuite {
         let assert Ok(Nil) = write_file(path, old_other_file, other_recording())
 
         // Act
-        let assert Ok(Nil) = record_run(path, [recorded.text_recording()])
+        let assert Ok(Nil) = record_run(path, [text_recording()])
         let files = sorted_files(path)
 
         // Assert
@@ -147,8 +157,8 @@ pub fn tests() -> TestSuite {
 
         // Act
         let assert Ok(Nil) =
-          record_run(path, [recorded.text_recording(), changed_text_recording()])
-        let loaded = storage.load_recordings(path)
+          record_run(path, [text_recording(), changed_text_recording()])
+        let loaded = load_recordings(path)
 
         // Assert
         loaded
@@ -159,15 +169,14 @@ pub fn tests() -> TestSuite {
       it("ignores an old file that is gone before the run records", fn() {
         // Arrange
         let path = temp_directory.path("replace_gone")
-        let assert Ok(Nil) =
-          write_file(path, old_text_file, recorded.text_recording())
+        let assert Ok(Nil) = write_file(path, old_text_file, text_recording())
         let assert Ok(writer) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
-        let assert Ok(Nil) = simplifile.delete(path <> "/" <> old_text_file)
+          new() |> directory(path) |> mode(Record) |> start()
+        let assert Ok(Nil) = delete(path <> "/" <> old_text_file)
 
         // Act
-        let saved = recorder.add_recording(writer, changed_text_recording())
-        let assert Ok(Nil) = recorder.stop(writer)
+        let saved = add_recording(writer, changed_text_recording())
+        let assert Ok(Nil) = stop(writer)
 
         // Assert
         saved
@@ -178,19 +187,19 @@ pub fn tests() -> TestSuite {
       it("returns the error when it cannot remove the old file", fn() {
         // Arrange
         let path = temp_directory.path("replace_read_only")
-        let assert Ok(Nil) =
-          write_file(path, old_text_file, recorded.text_recording())
+        let assert Ok(Nil) = write_file(path, old_text_file, text_recording())
         let assert Ok(writer) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
-        let assert Ok(Nil) = simplifile.set_permissions_octal(path, 0o555)
+          new() |> directory(path) |> mode(Record) |> start()
+        let assert Ok(Nil) = set_permissions_octal(path, 0o555)
 
         // Act
-        let saved = recorder.add_recording(writer, changed_text_recording())
-        let assert Ok(Nil) = simplifile.set_permissions_octal(path, 0o755)
-        let assert Ok(Nil) = recorder.stop(writer)
+        let saved = add_recording(writer, changed_text_recording())
+        let assert Ok(Nil) = set_permissions_octal(path, 0o755)
+        let assert Ok(Nil) = stop(writer)
 
         // Assert
         saved
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Failed to save recording: Failed to remove recording file "
@@ -204,15 +213,16 @@ pub fn tests() -> TestSuite {
       it("returns an error at start for a file that cannot be decoded", fn() {
         // Arrange
         let path = temp_directory.path("replace_bad_file")
-        let assert Ok(Nil) = simplifile.create_directory_all(path)
-        let assert Ok(Nil) = simplifile.write(path <> "/bad.json", "{}")
-        let builder = recorder.new() |> directory(path) |> mode(recorder.Record)
+        let assert Ok(Nil) = create_directory_all(path)
+        let assert Ok(Nil) = write(path <> "/bad.json", "{}")
+        let builder = new() |> directory(path) |> mode(Record)
 
         // Act
-        let started = start(builder) |> result.map(fn(_) { Nil })
+        let started = start(builder) |> map(fn(_) { Nil })
 
         // Assert
         started
+        |> map_error(format_recorder_error)
         |> should
         |> be_equal(Error(
           "Failed to load recordings in record mode: Failed to decode "
@@ -228,13 +238,11 @@ pub fn tests() -> TestSuite {
 // One record run: a record recorder that records `recordings`, then stops.
 fn record_run(
   path: String,
-  recordings: List(recording.Recording),
-) -> Result(Nil, String) {
-  use writer <- result.try(
-    recorder.new() |> directory(path) |> mode(recorder.Record) |> start(),
-  )
-  let saved = list.try_each(recordings, recorder.add_recording(writer, _))
-  let _stopped = recorder.stop(writer)
+  recordings: List(Recording),
+) -> Result(Nil, RecorderError) {
+  use writer <- try(new() |> directory(path) |> mode(Record) |> start())
+  let saved = try_each(recordings, add_recording(writer, _))
+  let _stopped = stop(writer)
   saved
 }
 
@@ -242,40 +250,34 @@ fn record_run(
 fn write_file(
   path: String,
   name: String,
-  rec: recording.Recording,
-) -> Result(Nil, simplifile.FileError) {
+  rec: Recording,
+) -> Result(Nil, FileError) {
   let content =
-    recording.RecordingFile(version: "1.0", entries: [rec])
-    |> recording.encode_recording_file
-    |> json.to_string
-  use _ <- result.try(simplifile.create_directory_all(path))
-  simplifile.write(path <> "/" <> name, content)
+    RecordingFile(version: "1.0", entries: [rec])
+    |> encode_recording_file
+    |> to_string
+  use _ <- try(create_directory_all(path))
+  write(path <> "/" <> name, content)
 }
 
-fn sorted_files(path: String) -> Result(List(String), simplifile.FileError) {
-  simplifile.read_directory(path)
-  |> result.map(list.sort(_, string.compare))
+fn sorted_files(path: String) -> Result(List(String), FileError) {
+  read_directory(path)
+  |> map(sort(_, compare))
 }
 
-fn changed_text_recording() -> recording.Recording {
-  recording.Recording(
-    ..recorded.text_recording(),
-    response: recorded.ok_response("Changed"),
-  )
+fn changed_text_recording() -> Recording {
+  Recording(..text_recording(), response: ok_response("Changed"))
 }
 
-fn other_recording() -> recording.Recording {
-  recorded.recording_at("/other", None, "Other")
+fn other_recording() -> Recording {
+  recording_at("/other", None, "Other")
 }
 
-fn stream_recording(delay_ms: Int) -> recording.Recording {
-  recording.Recording(
-    request: recording.RecordedRequest(
-      ..recorded.text_request(),
-      path: "/stream",
-    ),
-    response: recording.StreamingResponse(status: 200, headers: [], chunks: [
-      recording.Chunk(data: <<"one">>, delay_ms: delay_ms),
+fn stream_recording(delay_ms: Int) -> Recording {
+  Recording(
+    request: RecordedRequest(..text_request(), path: "/stream"),
+    response: StreamingResponse(status: 200, headers: [], chunks: [
+      Chunk(data: <<"one">>, delay_ms: delay_ms),
     ]),
   )
 }

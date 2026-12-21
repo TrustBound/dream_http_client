@@ -1,9 +1,9 @@
-import dream_http_client/client
+import dream_http_client/client.{type Header, add_header, get_headers, new}
 
-pub fn request_headers() -> List(client.Header) {
+pub fn request_headers() -> List(Header) {
   let request =
-    client.new()
-    |> client.add_header("Authorization", "Bearer token")
-    |> client.add_header("Content-Type", "application/json")
-  client.get_headers(request)
+    new()
+    |> add_header("Authorization", "Bearer token")
+    |> add_header("Content-Type", "application/json")
+  get_headers(request)
 }

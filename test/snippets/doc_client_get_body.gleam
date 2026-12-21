@@ -1,6 +1,6 @@
-import dream_http_client/client
+import dream_http_client/client.{body, get_body, new}
 
 pub fn request_body() -> BitArray {
-  let request = client.new() |> client.body("{\"name\": \"Alice\"}")
-  client.get_body(request)
+  let request = new() |> body("{\"name\": \"Alice\"}")
+  get_body(request)
 }

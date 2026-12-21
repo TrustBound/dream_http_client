@@ -10,6 +10,10 @@ No API changes -- this is a fully transparent bug fix.
 
 ---
 
+## Key Highlights
+
+Stream failures retain their original reason.
+
 ## Bug Fix: Stream error reason decoding
 
 ### The problem
@@ -90,3 +94,23 @@ errors -- which no mock server endpoint triggered.
 - `modules/mock_server/src/dream_mock_server/controllers/stream_controller.gleam`
   -- added `/stream/drop` endpoint
 - `modules/mock_server/src/dream_mock_server/router.gleam` -- added routes
+
+## What's New
+
+The stream decoder handles a transport failure before HTTP headers arrive.
+
+## Testing
+
+Nine new tests exercise stream failures, bringing the suite to 177 tests.
+
+## Upgrading
+
+Update the dependency to 5.1.1, refresh the lock file and rerun your HTTP and streaming tests.
+
+## Documentation
+
+[API documentation for 5.1.1](https://hexdocs.pm/dream_http_client/5.1.1/)
+
+## Community
+
+[Report a reproducible issue](https://github.com/TrustBound/dream_http_client/issues) with the client and OTP versions.

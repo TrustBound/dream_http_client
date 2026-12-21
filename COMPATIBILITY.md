@@ -1,16 +1,18 @@
 # Compatibility
 
-| Package       | Minimum | Maximum | Status |
-|---------------|---------|---------|--------|
-| gleam_crypto  | 1.4.0   | 1.5.1   | Tested |
-| gleam_erlang  | 1.2.0   | 1.2.0   | Tested |
-| gleam_http    | 4.3.0   | 4.3.0   | Tested |
-| gleam_json    | 3.0.2   | 3.1.0   | Tested |
-| gleam_otp     | 1.2.0   | 1.2.0   | Tested |
-| gleam_stdlib  | 0.60.0  | 0.67.1  | Tested |
-| gleam_yielder | 1.1.0   | 1.1.0   | Tested |
-| simplifile    | 2.3.0   | 2.3.1   | Tested |
+The 7.0.0 candidate passed the HTTP, TLS, streaming and recording tests with Gleam 1.19.2, OTP 29 and these locked direct dependencies.
 
-All versions tested with: `make test`
+| Package | Tested version |
+|---|---|
+| dream_errors | 2.0.0 |
+| gleam_stdlib | 1.0.5 |
+| gleam_erlang | 1.3.0 |
+| gleam_http | 4.3.0 |
+| gleam_json | 3.1.0 |
+| gleam_yielder | 1.1.0 |
+| simplifile | 2.7.0 |
+| gleam_otp | 1.2.0 |
+| gleam_crypto | 1.6.0 |
+| gun | 2.2.0 |
 
-Last tested: 2025-12-29
+The supported version ranges are in [gleam.toml](gleam.toml). See the [migration guide](releases/release-7.0.0.md#migration-guide) before upgrading from 6.x.

@@ -10,7 +10,7 @@
 ////
 //// For many use cases, a key alone is enough. For cases like “ignore one query
 //// parameter” or “scrub secrets but still match”, pair a key with a
-//// `recorder.request_transformer(...)` so both matching and persistence see the same
+//// `recorder.set_request_transformer(...)` so both matching and persistence see the same
 //// normalized request.
 
 import dream_http_client/recording.{type RecordedRequest}
@@ -32,22 +32,27 @@ import gleam/string.{compare, join, uppercase}
 /// “same request” for playback lookup.
 ///
 /// **Tip:** If your requests contain secrets (Authorization headers, tokens) or
-/// volatile fields (timestamps, request IDs), use a `recorder.request_transformer`
+/// volatile fields (timestamps, request IDs), use a `recorder.set_request_transformer`
 /// to normalize/scrub the request before the key is computed.
 ///
 /// ## Example
 ///
-/// ### Key on method and URL <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_matching_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Key on method and URL <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_matching_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
-/// import dream_http_client/recorder.{key}
+/// import dream_http_client/matching.{get_request_key}
+/// import dream_http_client/recorder.{type RecorderBuilder, key, new}
 ///
-/// pub fn method_and_url_builder() -> recorder.RecorderBuilder {
-///   let key_fn =
-///     matching.request_key(method: True, url: True, headers: False, body: False)
+/// pub fn method_and_url_builder() -> RecorderBuilder {
+///   let key_fn = get_request_key(
+///     _,
+///     method: True,
+///     url: True,
+///     headers: False,
+///     body: False,
+///   )
 ///
-///   recorder.new() |> key(key_fn)
+///   new() |> key(key_fn)
 /// }
 /// ```
 pub type MatchKey =
@@ -57,7 +62,7 @@ pub type MatchKey =
 ///
 /// This is intended for the most common matching policies. For more advanced
 /// matching (ignore specific headers, normalize paths, drop query params, etc.)
-/// compose a `recorder.request_transformer(...)` with a custom key function.
+/// compose a `recorder.set_request_transformer(...)` with a custom key function.
 ///
 /// ## Parameters
 ///
@@ -72,75 +77,68 @@ pub type MatchKey =
 ///
 /// ## Example
 ///
-/// ### Key without the Authorization header <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_matching_scrubbed_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Key without the Authorization header <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_matching_scrubbed_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
+/// import dream_http_client/matching.{get_request_key}
 /// import dream_http_client/recorder.{
-///   directory, key, mode, request_transformer, start,
+///   type RecorderError, Record, directory, is_record_mode, key, mode, new,
+///   set_request_transformer, start,
 /// }
-/// import dream_http_client/recording
-/// import gleam/list
-/// import gleam/result
+/// import dream_http_client/recording.{type RecordedRequest, RecordedRequest}
+/// import gleam/list.{filter}
+/// import gleam/result.{map}
 ///
-/// // Drop Authorization before keying and before writing to disk.
-/// fn drop_auth(request: recording.RecordedRequest) -> recording.RecordedRequest {
-///   let headers =
-///     request.headers
-///     |> list.filter(fn(header) { header.0 != "Authorization" })
-///   recording.RecordedRequest(..request, headers: headers)
-/// }
-///
-/// pub fn start_scrubbed(mocks_directory: String) -> Result(Bool, String) {
+/// pub fn start_scrubbed(mocks_directory: String) -> Result(Bool, RecorderError) {
 ///   // Build a key that ignores headers and body.
-///   let key_fn =
-///     matching.request_key(method: True, url: True, headers: False, body: False)
+///   let key_fn = get_request_key(
+///     _,
+///     method: True,
+///     url: True,
+///     headers: False,
+///     body: False,
+///   )
 ///
-///   use rec <- result.map(
-///     recorder.new()
-///     |> mode(recorder.Record)
+///   use rec <- map(
+///     new()
+///     |> mode(Record)
 ///     |> directory(mocks_directory)
 ///     |> key(key_fn)
-///     |> request_transformer(drop_auth)
+///     |> set_request_transformer(drop_auth)
 ///     |> start(),
 ///   )
-///   recorder.is_record_mode(rec)
+///   is_record_mode(rec)
+/// }
+///
+/// // Drop Authorization before keying and before writing to disk.
+/// fn drop_auth(request: RecordedRequest) -> RecordedRequest {
+///   let headers =
+///     request.headers
+///     |> filter(fn(header) { header.0 != "Authorization" })
+///   RecordedRequest(..request, headers: headers)
 /// }
 /// ```
-pub fn request_key(
+pub fn get_request_key(
+  request: RecordedRequest,
   method method: Bool,
   url url: Bool,
   headers headers: Bool,
   body body: Bool,
-) -> MatchKey {
-  fn(request: RecordedRequest) {
-    let method_str = case method {
-      True -> method_to_string(request.method)
-      False -> ""
-    }
+) -> String {
+  let method_str = format_method_field(request, method)
 
-    let url_str = case url {
-      True -> build_url(request)
-      False -> ""
-    }
+  let url_str = format_url_field(request, url)
 
-    let headers_str = case headers {
-      True -> headers_to_string(request.headers)
-      False -> ""
-    }
+  let headers_str = format_headers_field(request, headers)
 
-    let body_str = case body {
-      True -> body_key(request.body)
-      False -> ""
-    }
+  let body_str = format_body_field(request, body)
 
-    method_str <> url_str <> headers_str <> body_str
-  }
+  method_str <> url_str <> headers_str <> body_str
 }
 
 // The body as a part of a key: the text of a UTF-8 body, and "base64:"
 // with the base64 form of any other body.
-fn body_key(body: BitArray) -> String {
+fn format_body_key(body: BitArray) -> String {
   case bit_array.to_string(body) {
     Ok(text) -> text
     Error(Nil) -> "base64:" <> base64_encode(body, True)
@@ -167,10 +165,7 @@ fn build_url(request: RecordedRequest) -> String {
     Some(port) -> ":" <> int.to_string(port)
     None -> ""
   }
-  let query_string = case request.query {
-    Some(query) -> "?" <> query
-    None -> ""
-  }
+  let query_string = format_query(request)
   scheme_to_string(request.scheme)
   <> "://"
   <> request.host
@@ -202,4 +197,39 @@ fn compare_header_names(
 
 fn format_header_pair(header: #(String, String)) -> String {
   header.0 <> ":" <> header.1
+}
+
+fn format_query(request: RecordedRequest) -> String {
+  case request.query {
+    Some(query) -> "?" <> query
+    None -> ""
+  }
+}
+
+fn format_method_field(request: RecordedRequest, method: Bool) -> String {
+  case method {
+    True -> method_to_string(request.method)
+    False -> ""
+  }
+}
+
+fn format_url_field(request: RecordedRequest, url: Bool) -> String {
+  case url {
+    True -> build_url(request)
+    False -> ""
+  }
+}
+
+fn format_headers_field(request: RecordedRequest, headers: Bool) -> String {
+  case headers {
+    True -> headers_to_string(request.headers)
+    False -> ""
+  }
+}
+
+fn format_body_field(request: RecordedRequest, body: Bool) -> String {
+  case body {
+    True -> format_body_key(request.body)
+    False -> ""
+  }
 }

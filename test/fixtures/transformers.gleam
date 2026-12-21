@@ -1,17 +1,16 @@
 //// Request and response transformers that tests give to the recorder.
 
-import dream_http_client/recording
-import gleam/list
+import dream_http_client/recording.{
+  type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
+  StreamingResponse,
+}
+import gleam/list.{filter}
 
 /// Remove the `Authorization` header and the body of a request.
-pub fn scrub_auth_and_body(
-  request: recording.RecordedRequest,
-) -> recording.RecordedRequest {
-  recording.RecordedRequest(
+pub fn scrub_auth_and_body(request: RecordedRequest) -> RecordedRequest {
+  RecordedRequest(
     ..request,
-    headers: list.filter(request.headers, fn(header) {
-      header.0 != "Authorization"
-    }),
+    headers: filter(request.headers, fn(header) { header.0 != "Authorization" }),
     body: <<>>,
   )
 }
@@ -19,18 +18,18 @@ pub fn scrub_auth_and_body(
 /// Remove `set-cookie` headers from a response, and the body of a blocking
 /// response.
 pub fn scrub_cookies_and_body(
-  _request: recording.RecordedRequest,
-  response: recording.RecordedResponse,
-) -> recording.RecordedResponse {
+  _request: RecordedRequest,
+  response: RecordedResponse,
+) -> RecordedResponse {
   case response {
-    recording.BlockingResponse(status, headers, _body) ->
-      recording.BlockingResponse(
+    BlockingResponse(status, headers, _body) ->
+      BlockingResponse(
         status: status,
         headers: without_set_cookie(headers),
         body: <<>>,
       )
-    recording.StreamingResponse(status, headers, chunks) ->
-      recording.StreamingResponse(
+    StreamingResponse(status, headers, chunks) ->
+      StreamingResponse(
         status: status,
         headers: without_set_cookie(headers),
         chunks: chunks,
@@ -41,5 +40,5 @@ pub fn scrub_cookies_and_body(
 fn without_set_cookie(
   headers: List(#(String, String)),
 ) -> List(#(String, String)) {
-  list.filter(headers, fn(header) { header.0 != "set-cookie" })
+  filter(headers, fn(header) { header.0 != "set-cookie" })
 }

@@ -1,15 +1,15 @@
-import dream_http_client/client
-import gleam/http
-import gleam/json
+import dream_http_client/client.{type ClientRequest, body, method, new}
+import gleam/http.{Post}
+import gleam/json.{object, string, to_string}
 
-pub fn create_user_request() -> client.ClientRequest {
+pub fn create_user_request() -> ClientRequest {
   let json_body =
-    json.object([
-      #("name", json.string("Alice")),
-      #("email", json.string("alice@example.com")),
+    object([
+      #("name", string("Alice")),
+      #("email", string("alice@example.com")),
     ])
 
-  client.new()
-  |> client.method(http.Post)
-  |> client.body(json.to_string(json_body))
+  new()
+  |> method(Post)
+  |> body(to_string(json_body))
 }

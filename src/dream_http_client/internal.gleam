@@ -8,33 +8,30 @@
 //// This is an internal module. Use `dream_http_client/client`,
 //// `dream_http_client/recorder`, and `dream_http_client/matching` instead.
 
-import gleam/erlang/atom
-import gleam/erlang/process
-import gleam/erlang/reference
-import gleam/http
+import gleam/erlang/atom.{type Atom, create}
+import gleam/erlang/process.{type Pid}
+import gleam/erlang/reference.{type Reference}
+import gleam/http.{
+  type Method, Connect, Delete, Get, Head, Options, Other, Patch, Post, Put,
+  Trace, scheme_to_string,
+}
 import gleam/http/request.{type Request}
-import gleam/int
-import gleam/option
-import gleam/string
-
-/// Writes a warning to the log. Every log line of the client goes through
-/// the Erlang module `dream_http_client_log`, so the `log_level` setting of
-/// the transport configuration applies to it.
-@external(erlang, "dream_http_client_log", "warning")
-pub fn log_warning(message: String) -> Nil
+import gleam/int.{to_string}
+import gleam/option.{type Option, None, Some}
+import gleam/string.{lowercase}
 
 /// The settings that decide which connection a request uses
 ///
 /// `protocols` is the protocol preference (`default`, `http1_only`,
-/// `http2_only` or `http2_preferred`). `certificate_authority_file` is the
+/// `http2_only` or `http2_preferred`). `set_certificate_authority_file` is the
 /// PEM file of the certificate authorities to trust over TLS, in place of the
 /// system ones. `None` uses the client-wide default, and if that is not set,
 /// the system certificate authorities.
 pub type ConnectionSettings {
   ConnectionSettings(
-    protocols: atom.Atom,
-    certificate_authority_file: option.Option(String),
-    pool: option.Option(#(reference.Reference, Int)),
+    protocols: Atom,
+    certificate_authority_file: Option(String),
+    pool: Option(#(Reference, Int)),
   )
 }
 
@@ -52,17 +49,11 @@ pub type StreamEvent(failure) {
   Failed(failure: failure)
 }
 
-@external(erlang, "dream_http_shim", "request_stream")
-fn request_stream(
-  method: atom.Atom,
-  url: String,
-  headers: List(#(String, String)),
-  body: BitArray,
-  timeout_ms: Int,
-  connect_timeout_ms: Int,
-  autoredirect: Bool,
-  connection_settings: ConnectionSettings,
-) -> process.Pid
+/// Writes a warning to the log. Every log line of the client goes through
+/// the Erlang module `dream_http_client_log`, so the `set_log_level` setting of
+/// the transport configuration applies to it.
+@external(erlang, "dream_http_client_log", "warning")
+pub fn print_warning(message: String) -> Nil
 
 /// Get the next event of a stream that `start_gun_stream` started
 ///
@@ -70,14 +61,14 @@ fn request_stream(
 /// gives a `TimedOut` failure when no data comes within the timeout of the
 /// request.
 @external(erlang, "dream_http_shim", "fetch_next")
-pub fn fetch_next(owner: process.Pid) -> StreamEvent(failure)
+pub fn load_next_event(owner: Pid) -> StreamEvent(failure)
 
 /// Get the response headers of a stream that `start_gun_stream` started
 ///
 /// Returns the failure of the stream when the response did not start.
 @external(erlang, "dream_http_shim", "fetch_start_headers")
-pub fn fetch_start_headers(
-  owner: process.Pid,
+pub fn load_start_headers(
+  owner: Pid,
 ) -> Result(#(Int, List(#(String, String))), failure)
 
 /// Convert an HTTP method to an Erlang atom
@@ -93,18 +84,18 @@ pub fn fetch_start_headers(
 /// ## Returns
 ///
 /// An Erlang atom representing the HTTP method (e.g., `"get"`, `"post"`).
-pub fn atomize_method(method: http.Method) -> atom.Atom {
+pub fn atomize_method(method: Method) -> Atom {
   case method {
-    http.Get -> atom.create("get")
-    http.Post -> atom.create("post")
-    http.Put -> atom.create("put")
-    http.Delete -> atom.create("delete")
-    http.Patch -> atom.create("patch")
-    http.Head -> atom.create("head")
-    http.Options -> atom.create("options")
-    http.Trace -> atom.create("trace")
-    http.Connect -> atom.create("connect")
-    http.Other(method_string) -> atom.create(string.lowercase(method_string))
+    Get -> create("get")
+    Post -> create("post")
+    Put -> create("put")
+    Delete -> create("delete")
+    Patch -> create("patch")
+    Head -> create("head")
+    Options -> create("options")
+    Trace -> create("trace")
+    Connect -> create("connect")
+    Other(method_string) -> create(lowercase(method_string))
   }
 }
 
@@ -131,22 +122,8 @@ pub fn start_gun_stream(
   connect_timeout_ms: Int,
   autoredirect: Bool,
   connection_settings: ConnectionSettings,
-) -> process.Pid {
-  let port_string = case request.port {
-    option.Some(port) -> ":" <> int.to_string(port)
-    option.None -> ""
-  }
-  let query_string = case request.query {
-    option.Some(query) -> "?" <> query
-    option.None -> ""
-  }
-  let url =
-    http.scheme_to_string(request.scheme)
-    <> "://"
-    <> request.host
-    <> port_string
-    <> request.path
-    <> query_string
+) -> Pid {
+  let url = build_url(request)
   request_stream(
     atomize_method(request.method),
     url,
@@ -173,7 +150,7 @@ pub fn start_gun_stream(
 /// stops too.
 ///
 /// **Note:** This is an internal function used by the public API. Use
-/// `client.start_stream()` or `client.stream_to()` instead.
+/// `client.start_stream()` or `client.start_inbox_stream()` instead.
 ///
 /// ## Parameters
 ///
@@ -187,7 +164,7 @@ pub fn start_gun_stream(
 /// - `connection_settings`: The protocols and certificate authorities to use
 @external(erlang, "dream_http_shim", "request_stream_messages")
 pub fn start_stream_messages(
-  method: atom.Atom,
+  method: Atom,
   url: String,
   headers: List(#(String, String)),
   body: BitArray,
@@ -195,10 +172,44 @@ pub fn start_stream_messages(
   connect_timeout_ms: Int,
   autoredirect: Bool,
   connection_settings: ConnectionSettings,
-) -> process.Pid
+) -> Pid
 
 /// Tell the translator of a message stream that the stream process handled
 /// a chunk. The translator then lets gun read the next chunk from the
 /// server.
 @external(erlang, "dream_http_shim", "grant_next")
-pub fn grant_next(translator: process.Pid) -> Nil
+pub fn handle_next_chunk(translator: Pid) -> Nil
+
+/// Build the same URL for synchronous, pull and callback requests.
+pub fn build_url(request: Request(BitArray)) -> String {
+  let port_string = case request.port {
+    Some(port) -> ":" <> to_string(port)
+    None -> ""
+  }
+  let query_string = format_query(request)
+  scheme_to_string(request.scheme)
+  <> "://"
+  <> request.host
+  <> port_string
+  <> request.path
+  <> query_string
+}
+
+@external(erlang, "dream_http_shim", "request_stream")
+fn request_stream(
+  method: Atom,
+  url: String,
+  headers: List(#(String, String)),
+  body: BitArray,
+  timeout_ms: Int,
+  connect_timeout_ms: Int,
+  autoredirect: Bool,
+  connection_settings: ConnectionSettings,
+) -> Pid
+
+fn format_query(request: Request(BitArray)) -> String {
+  case request.query {
+    Some(query) -> "?" <> query
+    None -> ""
+  }
+}

@@ -1,17 +1,19 @@
-import dream_http_client/client
-import gleam/http
-import gleam/result
+import dream_http_client/client.{
+  host, is_stream_active, new, path, port, run_until_stream_ends, scheme,
+  start_stream,
+}
+import gleam/http.{Http}
 
-pub fn run_to_end() -> Result(Bool, String) {
+pub fn run_to_end() -> Bool {
   let request =
-    client.new()
-    |> client.scheme(http.Http)
-    |> client.host("localhost")
-    |> client.port(9876)
-    |> client.path("/stream/fast")
-  use stream <- result.map(client.start_stream(request))
+    new()
+    |> scheme(Http)
+    |> host("localhost")
+    |> port(9876)
+    |> path("/stream/fast")
+  let stream = start_stream(request)
   // Wait for completion
-  client.await_stream(stream)
+  run_until_stream_ends(stream)
   // False: the stream is done
-  client.is_stream_active(stream)
+  is_stream_active(stream)
 }

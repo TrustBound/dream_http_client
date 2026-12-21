@@ -1,9 +1,11 @@
-import dream_http_client/client.{Http2Only}
-import gleam/http
+import dream_http_client/client.{
+  type ClientRequest, Http2Only, host, new, protocols, scheme,
+}
+import gleam/http.{Http}
 
-pub fn http2_only_request() -> client.ClientRequest {
-  client.new()
-  |> client.scheme(http.Http)
-  |> client.host("internal-service.local")
-  |> client.protocols(Http2Only)
+pub fn http2_only_request() -> ClientRequest {
+  new()
+  |> scheme(Http)
+  |> host("internal-service.local")
+  |> protocols(Http2Only)
 }
