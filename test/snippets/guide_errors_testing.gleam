@@ -2,13 +2,15 @@
 ////
 //// Tests classify with mock servers that answer with a failure.
 
-import dream_http_client/client.{host, path, port, scheme, send}
+import dream_http_client/client.{
+  type ClientRequest, host, new, path, port, scheme, send,
+}
 import dream_mock_server/config.{Exact, MockRoute}
-import dream_mock_server/server
+import dream_mock_server/server.{start_with_config, stop}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/http
+import gleam/http.{Http}
 import gleam/option.{None}
 import snippets/guide_errors_classify.{GiveUp, TryLater, classify}
 
@@ -17,11 +19,11 @@ pub fn tests() -> TestSuite {
     it("tries a 503 again later", fn() {
       // Arrange
       let routes = [MockRoute("/report", Exact, None, 503, "Busy")]
-      let assert Ok(mock) = server.start_with_config(19_975, routes)
+      let assert Ok(mock) = start_with_config(19_975, routes)
 
       // Act
       let outcome = classify(send(report_request(19_975)))
-      server.stop(mock)
+      stop(mock)
 
       // Assert
       outcome
@@ -32,11 +34,11 @@ pub fn tests() -> TestSuite {
     it("gives up on a 404", fn() {
       // Arrange
       let routes = [MockRoute("/report", Exact, None, 404, "No such report")]
-      let assert Ok(mock) = server.start_with_config(19_976, routes)
+      let assert Ok(mock) = start_with_config(19_976, routes)
 
       // Act
       let outcome = classify(send(report_request(19_976)))
-      server.stop(mock)
+      stop(mock)
 
       // Assert
       outcome
@@ -57,9 +59,9 @@ pub fn tests() -> TestSuite {
   ])
 }
 
-fn report_request(on_port: Int) -> client.ClientRequest {
-  client.new()
-  |> scheme(http.Http)
+fn report_request(on_port: Int) -> ClientRequest {
+  new()
+  |> scheme(Http)
   |> host("localhost")
   |> port(on_port)
   |> path("/report")

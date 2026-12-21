@@ -1,9 +1,12 @@
-import dream_http_client/matching
-import dream_http_client/recording
+import dream_http_client/matching.{request_key}
+import dream_http_client/recording.{RecordedRequest}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/http
+import gleam/http.{
+  Connect, Delete, Get, Head, Http, Https, Options, Other, Patch, Post, Put,
+  Trace,
+}
 import gleam/option.{None, Some}
 
 pub fn tests() -> TestSuite {
@@ -11,9 +14,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from method and url ignore headers and body", fn() {
       // Arrange
       let request =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -22,12 +25,7 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let key =
-        matching.request_key(
-          method: True,
-          url: True,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: True, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -41,9 +39,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from only the method", fn() {
       // Arrange
       let request =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -52,12 +50,7 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -71,9 +64,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from only the url", fn() {
       // Arrange
       let request =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -82,12 +75,7 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let key =
-        matching.request_key(
-          method: False,
-          url: True,
-          headers: False,
-          body: False,
-        )
+        request_key(method: False, url: True, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -101,9 +89,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from only the headers", fn() {
       // Arrange
       let request =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -112,12 +100,7 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let key =
-        matching.request_key(
-          method: False,
-          url: False,
-          headers: True,
-          body: False,
-        )
+        request_key(method: False, url: False, headers: True, body: False)
 
       // Act
       let value = key(request)
@@ -131,9 +114,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from a body that is not UTF-8", fn() {
       // Arrange
       let request =
-        recording.RecordedRequest(
-          method: http.Put,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Put,
+          scheme: Https,
           host: "files.example.com",
           port: None,
           path: "/report.pdf",
@@ -142,12 +125,7 @@ pub fn tests() -> TestSuite {
           body: <<255, 0>>,
         )
       let key =
-        matching.request_key(
-          method: False,
-          url: False,
-          headers: False,
-          body: True,
-        )
+        request_key(method: False, url: False, headers: False, body: True)
 
       // Act
       let value = key(request)
@@ -161,9 +139,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from only the body", fn() {
       // Arrange
       let request =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -172,12 +150,7 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let key =
-        matching.request_key(
-          method: False,
-          url: False,
-          headers: False,
-          body: True,
-        )
+        request_key(method: False, url: False, headers: False, body: True)
 
       // Act
       let value = key(request)
@@ -191,9 +164,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from nothing", fn() {
       // Arrange
       let request =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -202,12 +175,7 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let key =
-        matching.request_key(
-          method: False,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: False, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -221,9 +189,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from everything", fn() {
       // Arrange
       let request =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -231,8 +199,7 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let key =
-        matching.request_key(method: True, url: True, headers: True, body: True)
+      let key = request_key(method: True, url: True, headers: True, body: True)
 
       // Act
       let value = key(request)
@@ -250,9 +217,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from an http scheme", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -260,14 +227,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request = recording.RecordedRequest(..request_base, scheme: http.Http)
+      let request = RecordedRequest(..request_base, scheme: Http)
       let key =
-        matching.request_key(
-          method: False,
-          url: True,
-          headers: False,
-          body: False,
-        )
+        request_key(method: False, url: True, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -281,9 +243,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the port", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -291,14 +253,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request = recording.RecordedRequest(..request_base, port: Some(8443))
+      let request = RecordedRequest(..request_base, port: Some(8443))
       let key =
-        matching.request_key(
-          method: False,
-          url: True,
-          headers: False,
-          body: False,
-        )
+        request_key(method: False, url: True, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -312,9 +269,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the query", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -322,15 +279,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request =
-        recording.RecordedRequest(..request_base, query: Some("page=2"))
+      let request = RecordedRequest(..request_base, query: Some("page=2"))
       let key =
-        matching.request_key(
-          method: False,
-          url: True,
-          headers: False,
-          body: False,
-        )
+        request_key(method: False, url: True, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -344,9 +295,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from headers sorted by name and joined with a bar", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -355,17 +306,12 @@ pub fn tests() -> TestSuite {
           body: <<"{}">>,
         )
       let request =
-        recording.RecordedRequest(..request_base, headers: [
+        RecordedRequest(..request_base, headers: [
           #("b", "2"),
           #("a", "1"),
         ])
       let key =
-        matching.request_key(
-          method: False,
-          url: False,
-          headers: True,
-          body: False,
-        )
+        request_key(method: False, url: False, headers: True, body: False)
 
       // Act
       let value = key(request)
@@ -379,9 +325,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the POST method", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -389,14 +335,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request = recording.RecordedRequest(..request_base, method: http.Post)
+      let request = RecordedRequest(..request_base, method: Post)
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -410,9 +351,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the PUT method", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -420,14 +361,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request = recording.RecordedRequest(..request_base, method: http.Put)
+      let request = RecordedRequest(..request_base, method: Put)
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -441,9 +377,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the DELETE method", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -451,15 +387,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request =
-        recording.RecordedRequest(..request_base, method: http.Delete)
+      let request = RecordedRequest(..request_base, method: Delete)
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -473,9 +403,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the PATCH method", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -483,15 +413,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request =
-        recording.RecordedRequest(..request_base, method: http.Patch)
+      let request = RecordedRequest(..request_base, method: Patch)
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -505,9 +429,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the HEAD method", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -515,14 +439,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request = recording.RecordedRequest(..request_base, method: http.Head)
+      let request = RecordedRequest(..request_base, method: Head)
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -536,9 +455,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the OPTIONS method", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -546,15 +465,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request =
-        recording.RecordedRequest(..request_base, method: http.Options)
+      let request = RecordedRequest(..request_base, method: Options)
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -568,9 +481,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the TRACE method", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -578,15 +491,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request =
-        recording.RecordedRequest(..request_base, method: http.Trace)
+      let request = RecordedRequest(..request_base, method: Trace)
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -600,9 +507,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the CONNECT method", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -610,15 +517,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request =
-        recording.RecordedRequest(..request_base, method: http.Connect)
+      let request = RecordedRequest(..request_base, method: Connect)
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)
@@ -632,9 +533,9 @@ pub fn tests() -> TestSuite {
     it("builds a key from the PURGE method", fn() {
       // Arrange
       let request_base =
-        recording.RecordedRequest(
-          method: http.Get,
-          scheme: http.Https,
+        RecordedRequest(
+          method: Get,
+          scheme: Https,
           host: "api.example.com",
           port: None,
           path: "/users",
@@ -642,15 +543,9 @@ pub fn tests() -> TestSuite {
           headers: [#("Authorization", "Bearer token")],
           body: <<"{}">>,
         )
-      let request =
-        recording.RecordedRequest(..request_base, method: http.Other("purge"))
+      let request = RecordedRequest(..request_base, method: Other("purge"))
       let key =
-        matching.request_key(
-          method: True,
-          url: False,
-          headers: False,
-          body: False,
-        )
+        request_key(method: True, url: False, headers: False, body: False)
 
       // Act
       let value = key(request)

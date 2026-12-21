@@ -39,18 +39,18 @@ import simplifile.{Enoent, create_directory_all, delete, read, read_directory}
 ///
 /// ## Examples
 ///
-/// ### Load recordings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_storage_load.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Load recordings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_storage_load.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/storage
-/// import gleam/int
-/// import gleam/list
+/// import dream_http_client/storage.{load_recordings}
+/// import gleam/int.{to_string}
+/// import gleam/list.{length}
 ///
 /// pub fn describe_recordings(mocks_directory: String) -> String {
 ///   // Load recordings for inspection
-///   case storage.load_recordings(mocks_directory) {
+///   case load_recordings(mocks_directory) {
 ///     Ok(recordings) ->
-///       "Loaded " <> int.to_string(list.length(recordings)) <> " recordings"
+///       "Loaded " <> to_string(length(recordings)) <> " recordings"
 ///     Error(reason) -> "Failed to load: " <> reason
 ///   }
 /// }
@@ -154,23 +154,19 @@ pub fn remove_recording_file(file_path: String) -> Result(Nil, String) {
 ///
 /// ## Examples
 ///
-/// ### Save one recording <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_storage_save_one.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Save one recording <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_storage_save_one.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
-/// import dream_http_client/recording
-/// import dream_http_client/storage
+/// import dream_http_client/matching.{request_key}
+/// import dream_http_client/recording.{type Recording}
+/// import dream_http_client/storage.{save_recording_immediately}
 ///
-/// pub fn save_one(
-///   mocks_directory: String,
-///   recorded: recording.Recording,
-/// ) -> String {
+/// pub fn save_one(mocks_directory: String, recorded: Recording) -> String {
 ///   // Compute the key with the same key policy you use for playback
-///   let key_fn =
-///     matching.request_key(method: True, url: True, headers: False, body: False)
+///   let key_fn = request_key(method: True, url: True, headers: False, body: False)
 ///   let key = key_fn(recorded.request)
 ///
-///   case storage.save_recording_immediately(mocks_directory, recorded, key) {
+///   case save_recording_immediately(mocks_directory, recorded, key) {
 ///     Ok(_) -> "Saved recording"
 ///     Error(reason) -> "Failed to save: " <> reason
 ///   }
@@ -243,21 +239,20 @@ pub fn save_recording_immediately(
 ///
 /// ## Examples
 ///
-/// ### Save many recordings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_storage_save_many.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Save many recordings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_storage_save_many.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
-/// import dream_http_client/recording
-/// import dream_http_client/storage
+/// import dream_http_client/matching.{request_key}
+/// import dream_http_client/recording.{type Recording}
+/// import dream_http_client/storage.{save_recordings}
 ///
 /// pub fn save_all(
 ///   mocks_directory: String,
-///   recordings: List(recording.Recording),
+///   recordings: List(Recording),
 /// ) -> String {
-///   let key_fn =
-///     matching.request_key(method: True, url: True, headers: False, body: False)
+///   let key_fn = request_key(method: True, url: True, headers: False, body: False)
 ///
-///   case storage.save_recordings(mocks_directory, recordings, key_fn) {
+///   case save_recordings(mocks_directory, recordings, key_fn) {
 ///     Ok(_) -> "Saved recordings successfully"
 ///     Error(reason) -> "Failed to save: " <> reason
 ///   }

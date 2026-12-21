@@ -1,7 +1,9 @@
-import dream_http_client/client
+import dream_http_client/client.{
+  configure_transport, max_connections, transport_config,
+}
 
 pub fn allow_more_connections() -> Nil {
-  client.transport_config()
-  |> client.max_connections(200)
-  |> client.configure_transport()
+  transport_config()
+  |> max_connections(200)
+  |> configure_transport()
 }

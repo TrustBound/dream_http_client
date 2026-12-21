@@ -4,11 +4,11 @@
 //// the request.
 
 import dream_http_client/client.{
-  type HttpResponse, type SendError, RequestError, ResponseError,
+  type HttpResponse, type SendError, RequestError, ResponseError, body_text,
   transport_error_to_string,
 }
-import gleam/int
-import gleam/list
+import gleam/int.{to_string}
+import gleam/list.{find}
 import gleam/result
 
 /// The value of a response header. gun gives header names in lower case,
@@ -17,19 +17,19 @@ pub fn header_value(
   response: HttpResponse,
   name: String,
 ) -> Result(String, Nil) {
-  list.find(response.headers, fn(header) { header.name == name })
+  find(response.headers, fn(header) { header.name == name })
   |> result.map(fn(header) { header.value })
 }
 
 /// What went wrong, with the body of the server's answer when it refused.
 pub fn explain(result: Result(HttpResponse, SendError)) -> String {
   case result {
-    Ok(response) -> "Done: " <> int.to_string(response.status)
+    Ok(response) -> "Done: " <> to_string(response.status)
     Error(ResponseError(response: response)) ->
       "Refused with "
-      <> int.to_string(response.status)
+      <> to_string(response.status)
       <> ": "
-      <> result.unwrap(client.body_text(response), "<not text>")
+      <> result.unwrap(body_text(response), "<not text>")
     Error(RequestError(error: error)) ->
       "No answer: " <> transport_error_to_string(error)
   }

@@ -13,16 +13,21 @@
 //// (concurrent streams from expired callers) and verify it can never happen
 //// again.
 
-import dream_http_client/client
+import dream_http_client/client.{
+  await_stream, on_stream_end, on_stream_error, start_stream,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/ets_table
-import fixtures/mailbox
-import fixtures/mock_server
-import gleam/erlang/process
-import gleam/int
-import gleam/list
+import fixtures/ets_table.{
+  clear_test_mappings, owner_is_alive, owner_is_not_self, store_test_mapping,
+  test_mapping_exists,
+}
+import fixtures/mailbox.{take}
+import fixtures/mock_server.{get}
+import gleam/erlang/process.{new_subject, receive, send, sleep, spawn_unlinked}
+import gleam/int.{compare}
+import gleam/list.{each, sort}
 
 pub fn tests() -> TestSuite {
   describe("ETS table ownership", [
@@ -45,7 +50,7 @@ pub fn tests() -> TestSuite {
         let table_name = "dream_http_client_ref_mapping"
 
         // Act
-        let not_self = ets_table.owner_is_not_self()
+        let not_self = owner_is_not_self()
 
         // Assert
         not_self
@@ -58,7 +63,7 @@ pub fn tests() -> TestSuite {
         let table_name = "dream_http_client_ref_mapping"
 
         // Act
-        let alive = ets_table.owner_is_alive()
+        let alive = owner_is_alive()
 
         // Assert
         alive
@@ -68,17 +73,17 @@ pub fn tests() -> TestSuite {
       }),
       it("keeps a mapping after the writer process exits", fn() {
         // Arrange
-        let done = process.new_subject()
-        process.spawn_unlinked(fn() {
-          ets_table.store_test_mapping()
-          process.send(done, True)
+        let done = new_subject()
+        spawn_unlinked(fn() {
+          store_test_mapping()
+          send(done, True)
         })
-        let assert Ok(True) = process.receive(done, 2000)
-        process.sleep(200)
+        let assert Ok(True) = receive(done, 2000)
+        sleep(200)
 
         // Act
-        let exists = ets_table.test_mapping_exists()
-        ets_table.clear_test_mappings()
+        let exists = test_mapping_exists()
+        clear_test_mappings()
 
         // Assert
         exists
@@ -90,17 +95,17 @@ pub fn tests() -> TestSuite {
     group("streams", [
       it("a stream from an expired caller completes", fn() {
         // Arrange
-        let ends = process.new_subject()
+        let ends = new_subject()
 
         // Act
-        process.spawn_unlinked(fn() {
+        spawn_unlinked(fn() {
           let request =
-            mock_server.get("/stream/fast")
-            |> client.on_stream_end(fn(_headers) { process.send(ends, 1) })
-            |> client.on_stream_error(fn(_failure) { process.send(ends, -1) })
-          let assert Ok(_handle) = client.start_stream(request)
+            get("/stream/fast")
+            |> on_stream_end(fn(_headers) { send(ends, 1) })
+            |> on_stream_error(fn(_failure) { send(ends, -1) })
+          let assert Ok(_handle) = start_stream(request)
         })
-        let results = mailbox.take(ends, 1, 5000)
+        let results = take(ends, 1, 5000)
 
         // Assert
         results
@@ -110,25 +115,25 @@ pub fn tests() -> TestSuite {
       }),
       it("two concurrent streams from expired callers both complete", fn() {
         // Arrange
-        let ends = process.new_subject()
+        let ends = new_subject()
 
         // Act
-        process.spawn_unlinked(fn() {
+        spawn_unlinked(fn() {
           let request =
-            mock_server.get("/stream/fast")
-            |> client.on_stream_end(fn(_headers) { process.send(ends, 1) })
-            |> client.on_stream_error(fn(_failure) { process.send(ends, -1) })
-          let assert Ok(_handle) = client.start_stream(request)
+            get("/stream/fast")
+            |> on_stream_end(fn(_headers) { send(ends, 1) })
+            |> on_stream_error(fn(_failure) { send(ends, -1) })
+          let assert Ok(_handle) = start_stream(request)
         })
-        process.sleep(50)
-        process.spawn_unlinked(fn() {
+        sleep(50)
+        spawn_unlinked(fn() {
           let request =
-            mock_server.get("/stream/slow")
-            |> client.on_stream_end(fn(_headers) { process.send(ends, 2) })
-            |> client.on_stream_error(fn(_failure) { process.send(ends, -2) })
-          let assert Ok(_handle) = client.start_stream(request)
+            get("/stream/slow")
+            |> on_stream_end(fn(_headers) { send(ends, 2) })
+            |> on_stream_error(fn(_failure) { send(ends, -2) })
+          let assert Ok(_handle) = start_stream(request)
         })
-        let results = mailbox.take(ends, 2, 15_000) |> list.sort(int.compare)
+        let results = take(ends, 2, 15_000) |> sort(compare)
 
         // Assert
         results
@@ -138,18 +143,18 @@ pub fn tests() -> TestSuite {
       }),
       it("three concurrent streams from one caller all complete", fn() {
         // Arrange
-        let ends = process.new_subject()
+        let ends = new_subject()
 
         // Act
-        list.each([1, 2, 3], fn(id) {
+        each([1, 2, 3], fn(id) {
           let request =
-            mock_server.get("/stream/fast")
-            |> client.on_stream_end(fn(_headers) { process.send(ends, id) })
-            |> client.on_stream_error(fn(_failure) { process.send(ends, -id) })
-          let assert Ok(_handle) = client.start_stream(request)
+            get("/stream/fast")
+            |> on_stream_end(fn(_headers) { send(ends, id) })
+            |> on_stream_error(fn(_failure) { send(ends, -id) })
+          let assert Ok(_handle) = start_stream(request)
           Nil
         })
-        let results = mailbox.take(ends, 3, 5000) |> list.sort(int.compare)
+        let results = take(ends, 3, 5000) |> sort(compare)
 
         // Assert
         results
@@ -159,18 +164,17 @@ pub fn tests() -> TestSuite {
       }),
       it("a new stream works after an earlier stream process exits", fn() {
         // Arrange
-        let ends = process.new_subject()
-        let assert Ok(first) =
-          client.start_stream(mock_server.get("/stream/fast"))
-        client.await_stream(first)
+        let ends = new_subject()
+        let assert Ok(first) = start_stream(get("/stream/fast"))
+        await_stream(first)
         let request =
-          mock_server.get("/stream/fast")
-          |> client.on_stream_end(fn(_headers) { process.send(ends, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ends, False) })
+          get("/stream/fast")
+          |> on_stream_end(fn(_headers) { send(ends, True) })
+          |> on_stream_error(fn(_failure) { send(ends, False) })
 
         // Act
-        let assert Ok(_second) = client.start_stream(request)
-        let end = process.receive(ends, 5000)
+        let assert Ok(_second) = start_stream(request)
+        let end = receive(ends, 5000)
 
         // Assert
         end
@@ -180,19 +184,19 @@ pub fn tests() -> TestSuite {
       }),
       it("five concurrent streams from expired callers all complete", fn() {
         // Arrange
-        let ends = process.new_subject()
+        let ends = new_subject()
 
         // Act
-        list.each([1, 2, 3, 4, 5], fn(id) {
-          process.spawn_unlinked(fn() {
+        each([1, 2, 3, 4, 5], fn(id) {
+          spawn_unlinked(fn() {
             let request =
-              mock_server.get("/stream/fast")
-              |> client.on_stream_end(fn(_headers) { process.send(ends, id) })
-              |> client.on_stream_error(fn(_failure) { process.send(ends, -id) })
-            let assert Ok(_handle) = client.start_stream(request)
+              get("/stream/fast")
+              |> on_stream_end(fn(_headers) { send(ends, id) })
+              |> on_stream_error(fn(_failure) { send(ends, -id) })
+            let assert Ok(_handle) = start_stream(request)
           })
         })
-        let results = mailbox.take(ends, 5, 15_000) |> list.sort(int.compare)
+        let results = take(ends, 5, 15_000) |> sort(compare)
 
         // Assert
         results

@@ -1,6 +1,6 @@
-import dream_http_client/client
+import dream_http_client/client.{type ClientRequest, new, path}
 
-pub fn user_request() -> client.ClientRequest {
-  client.new()
-  |> client.path("/api/users/123")
+pub fn user_request() -> ClientRequest {
+  new()
+  |> path("/api/users/123")
 }

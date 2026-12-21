@@ -1,22 +1,18 @@
-import dream_http_client/recording
-import gleam/int
-import gleam/list
-import gleam/result
-import gleam/string
-import simplifile
+import dream_http_client/recording.{decode_recording_file}
+import gleam/int.{to_string}
+import gleam/list.{length}
+import gleam/result.{map_error, try}
+import gleam/string.{inspect}
+import simplifile.{read}
 
 pub fn count_entries(path: String) -> Result(String, String) {
   // Read JSON from one recording file
-  use json_content <- result.try(
-    simplifile.read(path) |> result.map_error(string.inspect),
-  )
+  use json_content <- try(read(path) |> map_error(inspect))
 
   // Decode it to a RecordingFile (each file holds one entry)
-  case recording.decode_recording_file(json_content) {
+  case decode_recording_file(json_content) {
     Ok(file) ->
-      Ok(
-        "Loaded " <> int.to_string(list.length(file.entries)) <> " recording(s)",
-      )
+      Ok("Loaded " <> to_string(length(file.entries)) <> " recording(s)")
     Error(reason) -> Error("Failed to decode: " <> reason)
   }
 }

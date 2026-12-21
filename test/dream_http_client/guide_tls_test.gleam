@@ -5,27 +5,30 @@
 //// `text` block is a file in `test/outputs/`, and the tests compare it with
 //// the real output.
 
-import dream_http_client/client.{ConnectFailed, RequestError}
+import dream_http_client/client.{
+  type HttpResponse, type SendError, ConnectFailed, Http1Only, RequestError,
+  get_tls_handshake_timeout, host, new, port, transport_config,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/application.{connection_protocols}
-import fixtures/output_file
-import fixtures/shown
-import fixtures/tls_server
-import gleam/list
-import gleam/string
+import fixtures/output_file.{read}
+import fixtures/shown.{sent}
+import fixtures/tls_server.{with}
+import gleam/list.{map}
+import gleam/string.{concat, inspect, split, starts_with, trim_start}
 import snippets/guide_tls_request.{fetch_greeting, internal_api}
 
 pub fn tests() -> TestSuite {
   describe("TLS guide", [
     it("step 1: the system authorities reject the private certificate", fn() {
       // Arrange
-      use certificates <- tls_server.with(19_981)
+      use certificates <- with(19_981)
       let request =
-        client.new()
-        |> client.host("localhost")
-        |> client.port(certificates.port)
+        new()
+        |> host("localhost")
+        |> port(certificates.port)
 
       // Act
       let lines = [shown_failure(fetch_greeting(request))]
@@ -33,30 +36,30 @@ pub fn tests() -> TestSuite {
       // Assert
       output_file.lines(lines)
       |> should
-      |> be_equal(output_file.read("guide_tls_unknown_ca"))
+      |> be_equal(read("guide_tls_unknown_ca"))
       |> or_fail_with("The handshake should fail with unknown_ca")
     }),
     it("step 2: internal_api trusts the private authority", fn() {
       // Arrange
-      use certificates <- tls_server.with(19_982)
+      use certificates <- with(19_982)
       let api =
         internal_api(certificates.port, certificates.certificate_authority)
 
       // Act
       let lines = [
         "fetch_greeting(internal_api(service_port, \"certs/internal-ca.pem\"))",
-        "  -> " <> shown.sent(fetch_greeting(api)),
+        "  -> " <> sent(fetch_greeting(api)),
       ]
 
       // Assert
       output_file.lines(lines)
       |> should
-      |> be_equal(output_file.read("guide_tls_trusted"))
+      |> be_equal(read("guide_tls_trusted"))
       |> or_fail_with("The private authority should be trusted")
     }),
     it("step 3: another authority's file and a missing file", fn() {
       // Arrange
-      use certificates <- tls_server.with(19_983)
+      use certificates <- with(19_983)
       let other =
         internal_api(
           certificates.port,
@@ -75,12 +78,12 @@ pub fn tests() -> TestSuite {
       // Assert
       output_file.lines(lines)
       |> should
-      |> be_equal(output_file.read("guide_tls_mistakes"))
+      |> be_equal(read("guide_tls_mistakes"))
       |> or_fail_with("Both mistakes fail the connection")
     }),
     it("step 5: the client negotiates HTTP/2 over TLS", fn() {
       // Arrange
-      use certificates <- tls_server.with(19_985)
+      use certificates <- with(19_985)
       let api =
         internal_api(certificates.port, certificates.certificate_authority)
       let _response = fetch_greeting(api)
@@ -96,10 +99,10 @@ pub fn tests() -> TestSuite {
     }),
     it("step 5: Http1Only keeps HTTP/1.1 over TLS", fn() {
       // Arrange
-      use certificates <- tls_server.with(19_986)
+      use certificates <- with(19_986)
       let api =
         internal_api(certificates.port, certificates.certificate_authority)
-        |> client.protocols(client.Http1Only)
+        |> client.protocols(Http1Only)
       let _response = fetch_greeting(api)
 
       // Act
@@ -113,8 +116,7 @@ pub fn tests() -> TestSuite {
     }),
     it("the default TLS handshake timeout is 10 seconds", fn() {
       // Act
-      let milliseconds =
-        client.get_tls_handshake_timeout(client.transport_config())
+      let milliseconds = get_tls_handshake_timeout(transport_config())
 
       // Assert
       milliseconds
@@ -128,22 +130,20 @@ pub fn tests() -> TestSuite {
 /// The result as the guide shows it. The reason of a TLS alert is long, so
 /// it ends after `unknown_ca,`, and the full path of a missing file, which
 /// differs from machine to machine, is `<the full path>`.
-fn shown_failure(
-  result: Result(client.HttpResponse, client.SendError),
-) -> String {
+fn shown_failure(result: Result(HttpResponse, SendError)) -> String {
   case result {
     Error(RequestError(ConnectFailed(reason: reason))) ->
       "Error(RequestError(ConnectFailed("
-      <> string.inspect(shown_reason(reason))
+      <> inspect(shown_reason(reason))
       <> ")))"
-    _ -> shown.sent(result)
+    _ -> sent(result)
   }
 }
 
 fn shown_reason(written: String) -> String {
   let unknown_ca = "{tls_alert,{unknown_ca,"
   let reason = without_line_breaks(written)
-  case string.starts_with(reason, unknown_ca), string.split(reason, "\"") {
+  case starts_with(reason, unknown_ca), split(reason, "\"") {
     True, _ -> unknown_ca <> "..."
     False, [before, _path, after] -> before <> "\"<the full path>\"" <> after
     False, _ -> reason
@@ -154,9 +154,8 @@ fn shown_reason(written: String) -> String {
 /// puts in a long term. Where it breaks the term depends on the length of
 /// the path, so it changes from machine to machine.
 fn without_line_breaks(reason: String) -> String {
-  case string.split(reason, "\n") {
-    [first, ..rest] ->
-      string.concat([first, ..list.map(rest, string.trim_start)])
+  case split(reason, "\n") {
+    [first, ..rest] -> concat([first, ..map(rest, trim_start)])
     [] -> reason
   }
 }

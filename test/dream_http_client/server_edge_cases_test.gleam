@@ -5,25 +5,28 @@
 //// own `edge_server` on a free port.
 
 import dream_http_client/client.{
-  ConnectFailed, ConnectionError, Goaway, Header, Http11Required, HttpFailure,
-  HttpResponse, InternalError, NoError, ProcessDown, ProtocolError, RemoteClosed,
-  RequestError, StreamReset, TimedOut, TransportFailure, Unexpected,
-  UnknownErrorCode,
+  ConnectFailed, ConnectionError, Goaway, Header, Http11Required, Http2Only,
+  HttpFailure, HttpResponse, InternalError, NoError, ProcessDown, ProtocolError,
+  RemoteClosed, RequestError, StreamReset, TimedOut, TransportFailure,
+  Unexpected, UnknownErrorCode, connect_timeout, host, on_stream_end,
+  on_stream_error, protocols, scheme, start_stream, stream_yielder, timeout,
 }
-import dream_http_client/recorder.{directory, mode, start}
-import dream_http_client/recording
+import dream_http_client/recorder.{
+  Record, directory, get_recordings, mode, start, stop,
+}
+import dream_http_client/recording.{BlockingResponse, StreamingResponse}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/edge_server
-import fixtures/mock_server
-import fixtures/temp_directory
-import gleam/bytes_tree
-import gleam/erlang/process
-import gleam/http
+import fixtures/edge_server.{kill_connections, stop_connections, with}
+import fixtures/mock_server.{get}
+import fixtures/temp_directory.{path}
+import gleam/bytes_tree.{to_bit_array}
+import gleam/erlang/process.{new_subject, receive, spawn}
+import gleam/http.{Http, Https}
 import gleam/list
 import gleam/result
-import gleam/yielder
+import gleam/yielder.{to_list}
 
 const connection_error_description =
   "DATA frames MUST be associated with a stream. (RFC7540 6.1)"
@@ -33,7 +36,7 @@ pub fn tests() -> TestSuite {
     group("send", [
       it("gives up after five redirects", fn() {
         // Arrange
-        use port <- edge_server.with("redirect_loop")
+        use port <- with("redirect_loop")
         let request = edge_server.request(port)
 
         // Act
@@ -49,7 +52,7 @@ pub fn tests() -> TestSuite {
       }),
       it("reports a redirect location that is not a URL", fn() {
         // Arrange
-        use port <- edge_server.with("bad_location")
+        use port <- with("bad_location")
         let request = edge_server.request(port)
 
         // Act
@@ -63,7 +66,7 @@ pub fn tests() -> TestSuite {
       }),
       it("returns a redirect that has no location", fn() {
         // Arrange
-        let request = mock_server.get("/status/302")
+        let request = get("/status/302")
 
         // Act
         let status = client.send(request) |> result.map(fn(r) { r.status })
@@ -76,7 +79,7 @@ pub fn tests() -> TestSuite {
       }),
       it("reads a chunked body that ends with trailers", fn() {
         // Arrange
-        use port <- edge_server.with("trailers")
+        use port <- with("trailers")
         let request = edge_server.request(port)
 
         // Act
@@ -90,8 +93,8 @@ pub fn tests() -> TestSuite {
       }),
       it("times out when the server never answers", fn() {
         // Arrange
-        use port <- edge_server.with("silent")
-        let request = edge_server.request(port) |> client.timeout(200)
+        use port <- with("silent")
+        let request = edge_server.request(port) |> timeout(200)
 
         // Act
         let result = client.send(request)
@@ -104,8 +107,8 @@ pub fn tests() -> TestSuite {
       }),
       it("times out when the body stops", fn() {
         // Arrange
-        use port <- edge_server.with("stall_body")
-        let request = edge_server.request(port) |> client.timeout(200)
+        use port <- with("stall_body")
+        let request = edge_server.request(port) |> timeout(200)
 
         // Act
         let result = client.send(request)
@@ -118,7 +121,7 @@ pub fn tests() -> TestSuite {
       }),
       it("reports a server that closes the connection", fn() {
         // Arrange
-        use port <- edge_server.with("close")
+        use port <- with("close")
         let request = edge_server.request(port)
 
         // Act
@@ -132,14 +135,14 @@ pub fn tests() -> TestSuite {
       }),
       it("reports a connection process that stops", fn() {
         // Arrange
-        use port <- edge_server.with("silent")
-        let results = process.new_subject()
-        let request = edge_server.request(port) |> client.timeout(5000)
-        process.spawn(fn() { process.send(results, client.send(request)) })
-        let killed = edge_server.kill_connections(port)
+        use port <- with("silent")
+        let results = new_subject()
+        let request = edge_server.request(port) |> timeout(5000)
+        spawn(fn() { process.send(results, client.send(request)) })
+        let killed = kill_connections(port)
 
         // Act
-        let result = process.receive(results, 5000)
+        let result = receive(results, 5000)
 
         // Assert
         #(killed, result)
@@ -149,14 +152,14 @@ pub fn tests() -> TestSuite {
       }),
       it("sends again when the connection lost its socket", fn() {
         // Arrange
-        use port <- edge_server.with("silent")
-        let results = process.new_subject()
-        let request = edge_server.request(port) |> client.timeout(600)
-        process.spawn(fn() { process.send(results, client.send(request)) })
-        let stopped = edge_server.stop_connections(port)
+        use port <- with("silent")
+        let results = new_subject()
+        let request = edge_server.request(port) |> timeout(600)
+        spawn(fn() { process.send(results, client.send(request)) })
+        let stopped = stop_connections(port)
 
         // Act
-        let result = process.receive(results, 5000)
+        let result = receive(results, 5000)
 
         // Assert
         #(stopped, result)
@@ -168,7 +171,7 @@ pub fn tests() -> TestSuite {
       }),
       it("uses a new connection after the server closed the old one", fn() {
         // Arrange
-        use port <- edge_server.with("close_after_response")
+        use port <- with("close_after_response")
         let request = edge_server.request(port)
         let _ = client.send(request)
 
@@ -185,7 +188,7 @@ pub fn tests() -> TestSuite {
       }),
       it("skips 1xx responses and returns the final response", fn() {
         // Arrange
-        use port <- edge_server.with("early_hints")
+        use port <- with("early_hints")
 
         // Act
         let result =
@@ -200,12 +203,12 @@ pub fn tests() -> TestSuite {
       }),
       it("skips a 1xx response over HTTP/2", fn() {
         // Arrange
-        use port <- edge_server.with("h2s_early_hints")
+        use port <- with("h2s_early_hints")
 
         // Act
         let result =
           edge_server.request(port)
-          |> client.protocols(client.Http2Only)
+          |> protocols(Http2Only)
           |> client.send()
           |> result.map(fn(response) { #(response.status, response.body) })
 
@@ -217,13 +220,13 @@ pub fn tests() -> TestSuite {
       }),
       it("stream_yielder skips 1xx responses", fn() {
         // Arrange
-        use port <- edge_server.with("early_hints")
+        use port <- with("early_hints")
 
         // Act
         let chunks =
-          client.stream_yielder(edge_server.request(port))
-          |> yielder.to_list
-          |> list.map(result.map(_, bytes_tree.to_bit_array))
+          stream_yielder(edge_server.request(port))
+          |> to_list
+          |> list.map(result.map(_, to_bit_array))
 
         // Assert
         chunks
@@ -233,9 +236,8 @@ pub fn tests() -> TestSuite {
       }),
       it("reports an HTTP/2 stream reset", fn() {
         // Arrange
-        use port <- edge_server.with("h2_rst")
-        let request =
-          edge_server.request(port) |> client.protocols(client.Http2Only)
+        use port <- with("h2_rst")
+        let request = edge_server.request(port) |> protocols(Http2Only)
 
         // Act
         let result = client.send(request)
@@ -255,9 +257,8 @@ pub fn tests() -> TestSuite {
       }),
       it("reports the HTTP/2 code that asks for HTTP/1.1", fn() {
         // Arrange
-        use port <- edge_server.with("h2_rst_http11")
-        let request =
-          edge_server.request(port) |> client.protocols(client.Http2Only)
+        use port <- with("h2_rst_http11")
+        let request = edge_server.request(port) |> protocols(Http2Only)
 
         // Act
         let result = client.send(request)
@@ -277,9 +278,8 @@ pub fn tests() -> TestSuite {
       }),
       it("reports an HTTP/2 code that RFC 9113 does not define", fn() {
         // Arrange
-        use port <- edge_server.with("h2_rst_unknown")
-        let request =
-          edge_server.request(port) |> client.protocols(client.Http2Only)
+        use port <- with("h2_rst_unknown")
+        let request = edge_server.request(port) |> protocols(Http2Only)
 
         // Act
         let result = client.send(request)
@@ -299,9 +299,8 @@ pub fn tests() -> TestSuite {
       }),
       it("sends again once, then reports an HTTP/2 GOAWAY", fn() {
         // Arrange
-        use port <- edge_server.with("h2_goaway")
-        let request =
-          edge_server.request(port) |> client.protocols(client.Http2Only)
+        use port <- with("h2_goaway")
+        let request = edge_server.request(port) |> protocols(Http2Only)
 
         // Act
         let result = client.send(request)
@@ -321,9 +320,8 @@ pub fn tests() -> TestSuite {
       }),
       it("reports an HTTP/2 connection error", fn() {
         // Arrange
-        use port <- edge_server.with("h2_connection_error")
-        let request =
-          edge_server.request(port) |> client.protocols(client.Http2Only)
+        use port <- with("h2_connection_error")
+        let request = edge_server.request(port) |> protocols(Http2Only)
 
         // Act
         let result = client.send(request)
@@ -344,8 +342,8 @@ pub fn tests() -> TestSuite {
       it("reports a connect timeout that gun rejects", fn() {
         // Arrange
         // A new port, so the request opens a new connection.
-        use port <- edge_server.with("silent")
-        let request = edge_server.request(port) |> client.connect_timeout(-1)
+        use port <- with("silent")
+        let request = edge_server.request(port) |> connect_timeout(-1)
 
         // Act
         let result = client.send(request)
@@ -362,8 +360,8 @@ pub fn tests() -> TestSuite {
         // Arrange
         let request =
           client.new()
-          |> client.scheme(http.Http)
-          |> client.host("nonexistent.invalid")
+          |> scheme(Http)
+          |> host("nonexistent.invalid")
           |> client.port(80)
 
         // Act
@@ -379,11 +377,11 @@ pub fn tests() -> TestSuite {
       }),
       it("times out when the TLS handshake never ends", fn() {
         // Arrange
-        use port <- edge_server.with("silent")
+        use port <- with("silent")
         let request =
           edge_server.request(port)
-          |> client.scheme(http.Https)
-          |> client.connect_timeout(300)
+          |> scheme(Https)
+          |> connect_timeout(300)
 
         // Act
         let result = client.send(request)
@@ -398,14 +396,14 @@ pub fn tests() -> TestSuite {
     group("stream_yielder", [
       it("yields the body of a chunked response that ends with trailers", fn() {
         // Arrange
-        use port <- edge_server.with("trailers")
+        use port <- with("trailers")
         let request = edge_server.request(port)
 
         // Act
         let chunks =
-          client.stream_yielder(request)
-          |> yielder.map(result.map(_, bytes_tree.to_bit_array))
-          |> yielder.to_list
+          stream_yielder(request)
+          |> yielder.map(result.map(_, to_bit_array))
+          |> to_list
 
         // Assert
         chunks
@@ -415,13 +413,13 @@ pub fn tests() -> TestSuite {
       }),
       it("yields nothing for an empty body", fn() {
         // Arrange
-        let request = mock_server.get("/empty")
+        let request = get("/empty")
 
         // Act
         let chunks =
-          client.stream_yielder(request)
-          |> yielder.map(result.map(_, bytes_tree.to_bit_array))
-          |> yielder.to_list
+          stream_yielder(request)
+          |> yielder.map(result.map(_, to_bit_array))
+          |> to_list
 
         // Assert
         chunks
@@ -431,13 +429,13 @@ pub fn tests() -> TestSuite {
       }),
       it("yields a body with the identity content encoding", fn() {
         // Arrange
-        let request = mock_server.get("/identity")
+        let request = get("/identity")
 
         // Act
         let chunks =
-          client.stream_yielder(request)
-          |> yielder.map(result.map(_, bytes_tree.to_bit_array))
-          |> yielder.to_list
+          stream_yielder(request)
+          |> yielder.map(result.map(_, to_bit_array))
+          |> to_list
 
         // Assert
         chunks
@@ -447,11 +445,11 @@ pub fn tests() -> TestSuite {
       }),
       it("yields a timeout when the body stops", fn() {
         // Arrange
-        use port <- edge_server.with("stall_body")
-        let request = edge_server.request(port) |> client.timeout(200)
+        use port <- with("stall_body")
+        let request = edge_server.request(port) |> timeout(200)
 
         // Act
-        let first = client.stream_yielder(request) |> yielder.first
+        let first = stream_yielder(request) |> yielder.first
 
         // Assert
         first
@@ -461,11 +459,11 @@ pub fn tests() -> TestSuite {
       }),
       it("yields an HTTP failure with an empty body when the body stops", fn() {
         // Arrange
-        use port <- edge_server.with("error_stall")
-        let request = edge_server.request(port) |> client.timeout(200)
+        use port <- with("error_stall")
+        let request = edge_server.request(port) |> timeout(200)
 
         // Act
-        let first = client.stream_yielder(request) |> yielder.first
+        let first = stream_yielder(request) |> yielder.first
 
         // Assert
         first
@@ -487,12 +485,11 @@ pub fn tests() -> TestSuite {
       }),
       it("yields an HTTP/2 connection error", fn() {
         // Arrange
-        use port <- edge_server.with("h2_connection_error")
-        let request =
-          edge_server.request(port) |> client.protocols(client.Http2Only)
+        use port <- with("h2_connection_error")
+        let request = edge_server.request(port) |> protocols(Http2Only)
 
         // Act
-        let first = client.stream_yielder(request) |> yielder.first
+        let first = stream_yielder(request) |> yielder.first
 
         // Assert
         first
@@ -511,20 +508,20 @@ pub fn tests() -> TestSuite {
       }),
       it("records the status 206 of a partial response", fn() {
         // Arrange
-        use port <- edge_server.with("content_range")
+        use port <- with("content_range")
         let assert Ok(rec) =
           recorder.new()
-          |> directory(temp_directory.path("edge_yielder_content_range"))
-          |> mode(recorder.Record)
+          |> directory(path("edge_yielder_content_range"))
+          |> mode(Record)
           |> start()
         let request = edge_server.request(port) |> client.recorder(rec)
 
         // Act
-        let _ = client.stream_yielder(request) |> yielder.to_list
+        let _ = stream_yielder(request) |> to_list
         let statuses =
-          recorder.get_recordings(rec)
+          get_recordings(rec)
           |> list.map(fn(r) { r.response.status })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         statuses
@@ -536,23 +533,22 @@ pub fn tests() -> TestSuite {
         // Arrange
         let assert Ok(rec) =
           recorder.new()
-          |> directory(temp_directory.path("edge_yielder_empty"))
-          |> mode(recorder.Record)
+          |> directory(path("edge_yielder_empty"))
+          |> mode(Record)
           |> start()
-        let request = mock_server.get("/empty") |> client.recorder(rec)
+        let request = get("/empty") |> client.recorder(rec)
 
         // Act
-        let chunks = client.stream_yielder(request) |> yielder.to_list
+        let chunks = stream_yielder(request) |> to_list
         let recorded =
-          recorder.get_recordings(rec)
+          get_recordings(rec)
           |> list.map(fn(r) {
             case r.response {
-              recording.StreamingResponse(status, _, chunks) ->
-                Ok(#(status, chunks))
-              recording.BlockingResponse(_, _, _) -> Error(Nil)
+              StreamingResponse(status, _, chunks) -> Ok(#(status, chunks))
+              BlockingResponse(_, _, _) -> Error(Nil)
             }
           })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         #(chunks, recorded)
@@ -564,14 +560,14 @@ pub fn tests() -> TestSuite {
     group("start_stream", [
       it("calls on_stream_end for an empty body", fn() {
         // Arrange
-        let ended = process.new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/empty")
-          |> client.on_stream_end(fn(headers) { process.send(ended, headers) })
+          get("/empty")
+          |> on_stream_end(fn(headers) { process.send(ended, headers) })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let end = process.receive(ended, 5000)
+        let assert Ok(_handle) = start_stream(request)
+        let end = receive(ended, 5000)
 
         // Assert
         end
@@ -581,18 +577,16 @@ pub fn tests() -> TestSuite {
       }),
       it("passes an HTTP/2 connection error to on_stream_error", fn() {
         // Arrange
-        use port <- edge_server.with("h2_connection_error")
-        let errors = process.new_subject()
+        use port <- with("h2_connection_error")
+        let errors = new_subject()
         let request =
           edge_server.request(port)
-          |> client.protocols(client.Http2Only)
-          |> client.on_stream_error(fn(failure) {
-            process.send(errors, failure)
-          })
+          |> protocols(Http2Only)
+          |> on_stream_error(fn(failure) { process.send(errors, failure) })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let failure = process.receive(errors, 5000)
+        let assert Ok(_handle) = start_stream(request)
+        let failure = receive(errors, 5000)
 
         // Assert
         failure
@@ -609,25 +603,25 @@ pub fn tests() -> TestSuite {
       }),
       it("records the trailers as the headers of the recording", fn() {
         // Arrange
-        use port <- edge_server.with("trailers")
+        use port <- with("trailers")
         let assert Ok(rec) =
           recorder.new()
-          |> directory(temp_directory.path("edge_start_trailers"))
-          |> mode(recorder.Record)
+          |> directory(path("edge_start_trailers"))
+          |> mode(Record)
           |> start()
-        let ended = process.new_subject()
+        let ended = new_subject()
         let request =
           edge_server.request(port)
           |> client.recorder(rec)
-          |> client.on_stream_end(fn(_headers) { process.send(ended, Nil) })
+          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let _ = process.receive(ended, 5000)
+        let assert Ok(_handle) = start_stream(request)
+        let _ = receive(ended, 5000)
         let headers =
-          recorder.get_recordings(rec)
+          get_recordings(rec)
           |> list.map(fn(r) { r.response.headers })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         headers
@@ -637,25 +631,25 @@ pub fn tests() -> TestSuite {
       }),
       it("records the status 206 of a partial response", fn() {
         // Arrange
-        use port <- edge_server.with("content_range")
+        use port <- with("content_range")
         let assert Ok(rec) =
           recorder.new()
-          |> directory(temp_directory.path("edge_start_content_range"))
-          |> mode(recorder.Record)
+          |> directory(path("edge_start_content_range"))
+          |> mode(Record)
           |> start()
-        let ended = process.new_subject()
+        let ended = new_subject()
         let request =
           edge_server.request(port)
           |> client.recorder(rec)
-          |> client.on_stream_end(fn(_headers) { process.send(ended, Nil) })
+          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let _ = process.receive(ended, 5000)
+        let assert Ok(_handle) = start_stream(request)
+        let _ = receive(ended, 5000)
         let statuses =
-          recorder.get_recordings(rec)
+          get_recordings(rec)
           |> list.map(fn(r) { r.response.status })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         statuses

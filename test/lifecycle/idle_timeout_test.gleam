@@ -3,15 +3,17 @@
 //// tests change the global transport configuration, so they run with the
 //// other lifecycle suites, one test at a time.
 
-import dream_http_client/client
+import dream_http_client/client.{
+  configure_transport, idle_timeout, send, transport_config,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/application.{
   await_connection_count, connection_count, restart_application,
 }
-import fixtures/mock_server
-import gleam/erlang/process
+import fixtures/mock_server.{get}
+import gleam/erlang/process.{sleep}
 
 pub fn tests() -> TestSuite {
   describe("idle_timeout", [
@@ -31,14 +33,14 @@ pub fn tests() -> TestSuite {
     it("a new idle_timeout of 200 ms closes an idle connection in time", fn() {
       // Arrange
       restart_application()
-      client.transport_config()
-      |> client.idle_timeout(200)
-      |> client.configure_transport()
+      transport_config()
+      |> idle_timeout(200)
+      |> configure_transport()
 
       // Act
-      let _response = client.send(mock_server.get("/text"))
+      let _response = send(get("/text"))
       let count = await_connection_count(0, 3000)
-      client.configure_transport(client.transport_config())
+      configure_transport(transport_config())
 
       // Assert
       count
@@ -53,7 +55,7 @@ pub fn tests() -> TestSuite {
 /// connections. The connection must stay open, so the test waits the whole
 /// second.
 fn open_count_after_one_second() -> Int {
-  let _response = client.send(mock_server.get("/text"))
-  process.sleep(1000)
+  let _response = send(get("/text"))
+  sleep(1000)
   connection_count()
 }

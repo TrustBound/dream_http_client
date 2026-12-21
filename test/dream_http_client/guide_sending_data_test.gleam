@@ -6,19 +6,21 @@
 //// compare it with the real output.
 
 import dream_http_client/client.{
-  type HttpResponse, type SendError, Header, RequestError, Unexpected,
+  type ClientRequest, type HttpResponse, type SendError, Header, RequestError,
+  Unexpected, add_header, body_bits, body_text, get_headers, host, new, path,
+  query, scheme, send,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/edge_server
-import fixtures/mock_server
-import fixtures/output_file
-import gleam/http
-import gleam/int
-import gleam/list
+import fixtures/edge_server.{with}
+import fixtures/mock_server.{closed_port, get}
+import fixtures/output_file.{read}
+import gleam/http.{Http, Post}
+import gleam/int.{to_string}
+import gleam/list.{filter}
 import gleam/result
-import gleam/string
+import gleam/string.{drop_end, inspect, split, starts_with}
 import snippets/guide_sending_data_create.{create_todo}
 import snippets/guide_sending_data_headers.{authorized}
 import snippets/guide_sending_data_responses.{explain, header_value}
@@ -36,12 +38,7 @@ pub fn tests() -> TestSuite {
         // Assert
         answer
         |> should
-        |> be_equal(
-          Ok(#(
-            201,
-            string.drop_end(output_file.read("guide_sending_data_create"), 1),
-          )),
-        )
+        |> be_equal(Ok(#(201, drop_end(read("guide_sending_data_create"), 1))))
         |> or_fail_with("The mock server should echo the JSON body")
       }),
       it("step 2: replace_todo, mark_done and delete_todo", fn() {
@@ -58,7 +55,7 @@ pub fn tests() -> TestSuite {
         // Assert
         output_file.lines(lines)
         |> should
-        |> be_equal(output_file.read("guide_sending_data_update"))
+        |> be_equal(read("guide_sending_data_update"))
         |> or_fail_with("The mock server should echo each request")
       }),
       it("step 3: search_todos encodes the query", fn() {
@@ -68,20 +65,15 @@ pub fn tests() -> TestSuite {
         // Assert
         answer
         |> should
-        |> be_equal(
-          Ok(#(
-            200,
-            string.drop_end(output_file.read("guide_sending_data_search"), 1),
-          )),
-        )
+        |> be_equal(Ok(#(200, drop_end(read("guide_sending_data_search"), 1))))
         |> or_fail_with("The query should reach the server encoded")
       }),
       it("step 4: authorized adds the headers the server receives", fn() {
         // Arrange
-        use port <- edge_server.with("echo_head")
+        use port <- with("echo_head")
         let request =
           edge_server.request(port)
-          |> client.path("/items")
+          |> path("/items")
           |> authorized("test-token-123")
 
         // Act
@@ -91,12 +83,12 @@ pub fn tests() -> TestSuite {
         head
         |> result.map(output_file.lines)
         |> should
-        |> be_equal(Ok(output_file.read("guide_sending_data_headers")))
+        |> be_equal(Ok(read("guide_sending_data_headers")))
         |> or_fail_with("The server should receive both headers")
       }),
       it("step 5: upload sends bytes that are not text", fn() {
         // Arrange
-        use port <- edge_server.with("echo_body")
+        use port <- with("echo_body")
         let bytes = <<137, 80, 78, 71, 0, 255>>
 
         // Act
@@ -110,33 +102,29 @@ pub fn tests() -> TestSuite {
       }),
       it("step 6: header_value and explain", fn() {
         // Arrange
-        use port <- edge_server.with("echo_head")
+        use port <- with("echo_head")
 
         // Act
         let value =
-          client.send(edge_server.request(port))
+          send(edge_server.request(port))
           |> result.replace_error(Nil)
           |> result.try(header_value(_, "x-request-id"))
         let lines = [
           "header_value(response, \"x-request-id\")          -> "
-            <> string.inspect(value)
+            <> inspect(value)
             <> "      (the server sent X-Request-Id: req-42)",
           "explain(send(api |> path(\"/status/422\")))       -> "
-            <> string.inspect(
-            explain(client.send(mock_server.get("/status/422"))),
-          ),
+            <> inspect(explain(send(get("/status/422")))),
           "explain(send(api |> port(1)))                   -> "
-            <> string.inspect(
-            explain(client.send(mock_server.closed_port("/"))),
-          ),
+            <> inspect(explain(send(closed_port("/")))),
           "explain(send(api |> path(\"/text\")))             -> "
-            <> string.inspect(explain(client.send(mock_server.get("/text")))),
+            <> inspect(explain(send(get("/text")))),
         ]
 
         // Assert
         output_file.lines(lines)
         |> should
-        |> be_equal(output_file.read("guide_sending_data_responses"))
+        |> be_equal(read("guide_sending_data_responses"))
         |> or_fail_with("explain shows the status, the body or the error")
       }),
     ]),
@@ -144,11 +132,11 @@ pub fn tests() -> TestSuite {
       it("text bytes that are not UTF-8 get a 400 from /post", fn() {
         // Arrange
         let request =
-          mock_server.request(http.Post, "/post")
-          |> client.body_bits(<<255, 0>>)
+          mock_server.request(Post, "/post")
+          |> body_bits(<<255, 0>>)
 
         // Act
-        let message = explain(client.send(request))
+        let message = explain(send(request))
 
         // Assert
         message
@@ -160,10 +148,10 @@ pub fn tests() -> TestSuite {
       }),
       it("a raw space in the query is not a valid URI", fn() {
         // Arrange
-        let request = mock_server.get("/get") |> client.query("q=milk and eggs")
+        let request = get("/get") |> query("q=milk and eggs")
 
         // Act
-        let result = client.send(request) |> result.map(fn(r) { r.status })
+        let result = send(request) |> result.map(fn(r) { r.status })
 
         // Assert
         result
@@ -174,11 +162,11 @@ pub fn tests() -> TestSuite {
       it("the client sends no content-type of its own", fn() {
         // Arrange
         let request =
-          mock_server.request(http.Post, "/content-type")
+          mock_server.request(Post, "/content-type")
           |> client.body("{}")
 
         // Act
-        let answer = status_and_body(client.send(request))
+        let answer = status_and_body(send(request))
 
         // Assert
         answer
@@ -188,11 +176,11 @@ pub fn tests() -> TestSuite {
       }),
       it("a header name in capitals finds nothing", fn() {
         // Arrange
-        use port <- edge_server.with("echo_head")
+        use port <- with("echo_head")
 
         // Act
         let value =
-          client.send(edge_server.request(port))
+          send(edge_server.request(port))
           |> result.replace_error(Nil)
           |> result.try(header_value(_, "X-Request-Id"))
 
@@ -205,12 +193,12 @@ pub fn tests() -> TestSuite {
       it("headers replaces the headers that add_header added", fn() {
         // Arrange
         let request =
-          client.new()
-          |> client.add_header("authorization", "Bearer test-token-123")
+          new()
+          |> add_header("authorization", "Bearer test-token-123")
           |> client.headers([Header("accept", "application/json")])
 
         // Act
-        let headers = client.get_headers(request)
+        let headers = get_headers(request)
 
         // Assert
         headers
@@ -220,7 +208,7 @@ pub fn tests() -> TestSuite {
       }),
       it("the client asks for gzip and decompresses it", fn() {
         // Act
-        let answer = status_and_body(client.send(mock_server.get("/gzip")))
+        let answer = status_and_body(send(get("/gzip")))
 
         // Assert
         answer
@@ -232,18 +220,18 @@ pub fn tests() -> TestSuite {
   ])
 }
 
-fn api() -> client.ClientRequest {
-  client.new()
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
+fn api() -> ClientRequest {
+  new()
+  |> scheme(Http)
+  |> host("localhost")
   |> client.port(mock_server.port())
 }
 
 /// The status and the body of a response, as `200 {...}`.
 fn status_line(result: Result(HttpResponse, SendError)) -> String {
   case status_and_body(result) {
-    Ok(#(status, body)) -> int.to_string(status) <> " " <> body
-    Error(Nil) -> string.inspect(result)
+    Ok(#(status, body)) -> to_string(status) <> " " <> body
+    Error(Nil) -> inspect(result)
   }
 }
 
@@ -251,15 +239,15 @@ fn status_and_body(
   result: Result(HttpResponse, SendError),
 ) -> Result(#(Int, String), Nil) {
   use response <- result.try(result.replace_error(result, Nil))
-  use text <- result.map(client.body_text(response))
+  use text <- result.map(body_text(response))
   #(response.status, text)
 }
 
 /// The lines of the request head that the echo_head server received,
 /// without the host line, whose port changes from run to run.
-fn received_head(request: client.ClientRequest) -> Result(List(String), Nil) {
-  use response <- result.try(client.send(request) |> result.replace_error(Nil))
-  use text <- result.map(client.body_text(response))
-  string.split(text, "\r\n")
-  |> list.filter(fn(line) { line != "" && !string.starts_with(line, "host: ") })
+fn received_head(request: ClientRequest) -> Result(List(String), Nil) {
+  use response <- result.try(send(request) |> result.replace_error(Nil))
+  use text <- result.map(body_text(response))
+  split(text, "\r\n")
+  |> filter(fn(line) { line != "" && !starts_with(line, "host: ") })
 }

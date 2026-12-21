@@ -1,36 +1,38 @@
-import dream_http_client/recorder.{directory, mode, start}
-import dream_http_client/recording
-import gleam/http
-import gleam/list
-import gleam/option
-import gleam/result
+import dream_http_client/recorder.{
+  Record, add_recording, directory, get_recordings, mode, new, start,
+}
+import dream_http_client/recording.{BlockingResponse, RecordedRequest, Recording}
+import gleam/http.{Get, Https}
+import gleam/list.{length}
+import gleam/option.{None}
+import gleam/result.{map, try}
 
 pub fn add_by_hand(mocks_directory: String) -> Result(Int, String) {
-  use rec <- result.try(
-    recorder.new()
+  use rec <- try(
+    new()
     |> directory(mocks_directory)
-    |> mode(recorder.Record)
+    |> mode(Record)
     |> start(),
   )
 
   // Manually add a recording
   let manual_recording =
-    recording.Recording(
-      request: recording.RecordedRequest(
-        method: http.Get,
-        scheme: http.Https,
+    Recording(
+      request: RecordedRequest(
+        method: Get,
+        scheme: Https,
         host: "api.example.com",
-        port: option.None,
+        port: None,
         path: "/users",
-        query: option.None,
+        query: None,
         headers: [],
         body: <<>>,
       ),
-      response: recording.BlockingResponse(status: 200, headers: [], body: <<
+      response: BlockingResponse(status: 200, headers: [], body: <<
         "[]",
       >>),
     )
   // Returns when the recording is on disk, or with the write error
-  use Nil <- result.map(recorder.add_recording(rec, manual_recording))
-  list.length(recorder.get_recordings(rec))
+  use Nil <- map(add_recording(rec, manual_recording))
+  length(get_recordings(rec))
 }

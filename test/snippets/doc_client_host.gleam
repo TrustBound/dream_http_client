@@ -1,6 +1,6 @@
-import dream_http_client/client
+import dream_http_client/client.{type ClientRequest, host, new}
 
-pub fn api_request() -> client.ClientRequest {
-  client.new()
-  |> client.host("api.example.com")
+pub fn api_request() -> ClientRequest {
+  new()
+  |> host("api.example.com")
 }

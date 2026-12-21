@@ -1,27 +1,29 @@
 //// Content-Encoding handling: gzip, deflate, identity and unknown
 //// encodings, and the Accept-Encoding header, for all three execution modes.
 
-import dream_http_client/client.{Header}
+import dream_http_client/client.{
+  Header, await_stream, headers, is_stream_active, on_stream_chunk,
+  on_stream_end, on_stream_error, start_stream, stream_yielder,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/mailbox
-import fixtures/mock_server
-import gleam/bytes_tree
-import gleam/erlang/process
-import gleam/result
-import gleam/yielder
+import fixtures/mailbox.{drain_bits}
+import fixtures/mock_server.{get}
+import gleam/bytes_tree.{concat, to_bit_array}
+import gleam/erlang/process.{new_subject, receive}
+import gleam/result.{all, map}
+import gleam/yielder.{to_list}
 
 pub fn tests() -> TestSuite {
   describe("compression", [
     group("client.send", [
       it("decompresses a gzip body", fn() {
         // Arrange
-        let request = mock_server.get("/gzip")
+        let request = get("/gzip")
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -31,11 +33,10 @@ pub fn tests() -> TestSuite {
       }),
       it("decompresses a deflate body", fn() {
         // Arrange
-        let request = mock_server.get("/deflate")
+        let request = get("/deflate")
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -45,11 +46,10 @@ pub fn tests() -> TestSuite {
       }),
       it("passes an identity body through", fn() {
         // Arrange
-        let request = mock_server.get("/identity")
+        let request = get("/identity")
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -59,11 +59,10 @@ pub fn tests() -> TestSuite {
       }),
       it("passes a body with an unknown encoding through", fn() {
         // Arrange
-        let request = mock_server.get("/unknown-encoding")
+        let request = get("/unknown-encoding")
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -73,11 +72,10 @@ pub fn tests() -> TestSuite {
       }),
       it("returns the raw body when gzip data is corrupted", fn() {
         // Arrange
-        let request = mock_server.get("/corrupted-gzip")
+        let request = get("/corrupted-gzip")
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -87,11 +85,10 @@ pub fn tests() -> TestSuite {
       }),
       it("sends Accept-Encoding gzip, deflate by default", fn() {
         // Arrange
-        let request = mock_server.get("/echo-accept-encoding")
+        let request = get("/echo-accept-encoding")
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -102,12 +99,11 @@ pub fn tests() -> TestSuite {
       it("keeps the Accept-Encoding of the caller", fn() {
         // Arrange
         let request =
-          mock_server.get("/echo-accept-encoding")
-          |> client.headers([Header("Accept-Encoding", "zstd")])
+          get("/echo-accept-encoding")
+          |> headers([Header("Accept-Encoding", "zstd")])
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -119,18 +115,18 @@ pub fn tests() -> TestSuite {
     group("client.start_stream", [
       it("decompresses gzip chunks", fn() {
         // Arrange
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/stream/gzip")
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = client.start_stream(request)
+          get("/stream/gzip")
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+        let assert Ok(_handle) = start_stream(request)
 
         // Act
-        let end = process.receive(ended, 10_000)
-        let value = #(end, mailbox.drain_bits(chunks))
+        let end = receive(ended, 10_000)
+        let value = #(end, drain_bits(chunks))
 
         // Assert
         value
@@ -142,18 +138,18 @@ pub fn tests() -> TestSuite {
       }),
       it("decompresses deflate chunks", fn() {
         // Arrange
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/stream/deflate")
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = client.start_stream(request)
+          get("/stream/deflate")
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+        let assert Ok(_handle) = start_stream(request)
 
         // Act
-        let end = process.receive(ended, 10_000)
-        let value = #(end, mailbox.drain_bits(chunks))
+        let end = receive(ended, 10_000)
+        let value = #(end, drain_bits(chunks))
 
         // Assert
         value
@@ -165,18 +161,18 @@ pub fn tests() -> TestSuite {
       }),
       it("passes chunks with an unknown encoding through", fn() {
         // Arrange
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/stream/unknown-encoding")
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = client.start_stream(request)
+          get("/stream/unknown-encoding")
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+        let assert Ok(_handle) = start_stream(request)
 
         // Act
-        let end = process.receive(ended, 10_000)
-        let value = #(end, mailbox.drain_bits(chunks))
+        let end = receive(ended, 10_000)
+        let value = #(end, drain_bits(chunks))
 
         // Assert
         value
@@ -188,18 +184,18 @@ pub fn tests() -> TestSuite {
       }),
       it("sends Accept-Encoding gzip, deflate by default", fn() {
         // Arrange
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/echo-accept-encoding")
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = client.start_stream(request)
+          get("/echo-accept-encoding")
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+        let assert Ok(_handle) = start_stream(request)
 
         // Act
-        let end = process.receive(ended, 10_000)
-        let value = #(end, mailbox.drain_bits(chunks))
+        let end = receive(ended, 10_000)
+        let value = #(end, drain_bits(chunks))
 
         // Assert
         value
@@ -209,19 +205,19 @@ pub fn tests() -> TestSuite {
       }),
       it("keeps the Accept-Encoding of the caller", fn() {
         // Arrange
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/echo-accept-encoding")
-          |> client.headers([Header("Accept-Encoding", "zstd")])
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = client.start_stream(request)
+          get("/echo-accept-encoding")
+          |> headers([Header("Accept-Encoding", "zstd")])
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+        let assert Ok(_handle) = start_stream(request)
 
         // Act
-        let end = process.receive(ended, 10_000)
-        let value = #(end, mailbox.drain_bits(chunks))
+        let end = receive(ended, 10_000)
+        let value = #(end, drain_bits(chunks))
 
         // Assert
         value
@@ -231,16 +227,16 @@ pub fn tests() -> TestSuite {
       }),
       it("ends the stream process after a gzip stream", fn() {
         // Arrange
-        let ended = process.new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/stream/gzip")
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-        let assert Ok(handle) = client.start_stream(request)
-        let assert Ok(True) = process.receive(ended, 10_000)
+          get("/stream/gzip")
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+        let assert Ok(handle) = start_stream(request)
+        let assert Ok(True) = receive(ended, 10_000)
 
         // Act
-        client.await_stream(handle)
-        let value = client.is_stream_active(handle)
+        await_stream(handle)
+        let value = is_stream_active(handle)
 
         // Assert
         value
@@ -250,18 +246,16 @@ pub fn tests() -> TestSuite {
       }),
       it("ends the stream process after an error", fn() {
         // Arrange
-        let errors = process.new_subject()
+        let errors = new_subject()
         let request =
-          mock_server.get("/status/500")
-          |> client.on_stream_error(fn(failure) {
-            process.send(errors, failure)
-          })
-        let assert Ok(handle) = client.start_stream(request)
-        let assert Ok(_failure) = process.receive(errors, 5000)
+          get("/status/500")
+          |> on_stream_error(fn(failure) { process.send(errors, failure) })
+        let assert Ok(handle) = start_stream(request)
+        let assert Ok(_failure) = receive(errors, 5000)
 
         // Act
-        client.await_stream(handle)
-        let value = client.is_stream_active(handle)
+        await_stream(handle)
+        let value = is_stream_active(handle)
 
         // Assert
         value
@@ -273,16 +267,14 @@ pub fn tests() -> TestSuite {
     group("client.stream_yielder", [
       it("decompresses gzip chunks", fn() {
         // Arrange
-        let request = mock_server.get("/stream/gzip")
+        let request = get("/stream/gzip")
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -292,16 +284,14 @@ pub fn tests() -> TestSuite {
       }),
       it("decompresses deflate chunks", fn() {
         // Arrange
-        let request = mock_server.get("/stream/deflate")
+        let request = get("/stream/deflate")
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -311,16 +301,14 @@ pub fn tests() -> TestSuite {
       }),
       it("passes chunks with an unknown encoding through", fn() {
         // Arrange
-        let request = mock_server.get("/stream/unknown-encoding")
+        let request = get("/stream/unknown-encoding")
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -330,16 +318,14 @@ pub fn tests() -> TestSuite {
       }),
       it("reads a stream with no encoding", fn() {
         // Arrange
-        let request = mock_server.get("/stream/fast")
+        let request = get("/stream/fast")
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -354,16 +340,14 @@ pub fn tests() -> TestSuite {
       }),
       it("sends Accept-Encoding gzip, deflate by default", fn() {
         // Arrange
-        let request = mock_server.get("/echo-accept-encoding")
+        let request = get("/echo-accept-encoding")
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -374,17 +358,15 @@ pub fn tests() -> TestSuite {
       it("keeps the Accept-Encoding of the caller", fn() {
         // Arrange
         let request =
-          mock_server.get("/echo-accept-encoding")
-          |> client.headers([Header("Accept-Encoding", "zstd")])
+          get("/echo-accept-encoding")
+          |> headers([Header("Accept-Encoding", "zstd")])
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value

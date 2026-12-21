@@ -40,21 +40,21 @@ import gleam/string.{concat, join, lowercase, uppercase}
 ///
 /// ## Examples
 ///
-/// ### Describe a request <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recording_request.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Describe a request <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recording_request.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recording
-/// import gleam/http
-/// import gleam/option
+/// import dream_http_client/recording.{type RecordedRequest, RecordedRequest}
+/// import gleam/http.{Get, Https}
+/// import gleam/option.{None, Some}
 ///
-/// pub fn user_request() -> recording.RecordedRequest {
-///   recording.RecordedRequest(
-///     method: http.Get,
-///     scheme: http.Https,
+/// pub fn user_request() -> RecordedRequest {
+///   RecordedRequest(
+///     method: Get,
+///     scheme: Https,
 ///     host: "api.example.com",
-///     port: option.None,
+///     port: None,
 ///     path: "/users/123",
-///     query: option.Some("fields=name,email"),
+///     query: Some("fields=name,email"),
 ///     headers: [#("Authorization", "Bearer token123")],
 ///     body: <<>>,
 ///   )
@@ -87,26 +87,28 @@ pub type RecordedRequest {
 ///
 /// ## Examples
 ///
-/// ### Describe responses <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recording_response.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Describe responses <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recording_response.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{
+///   type RecordedResponse, BlockingResponse, Chunk, StreamingResponse,
+/// }
 ///
-/// pub fn blocking() -> recording.RecordedResponse {
-///   recording.BlockingResponse(
+/// pub fn blocking() -> RecordedResponse {
+///   BlockingResponse(
 ///     status: 200,
 ///     headers: [#("Content-Type", "application/json")],
 ///     body: <<"{\"users\": []}">>,
 ///   )
 /// }
 ///
-/// pub fn streaming() -> recording.RecordedResponse {
-///   recording.StreamingResponse(
+/// pub fn streaming() -> RecordedResponse {
+///   StreamingResponse(
 ///     status: 200,
 ///     headers: [#("Content-Type", "text/event-stream")],
 ///     chunks: [
-///       recording.Chunk(data: <<"chunk1":utf8>>, delay_ms: 100),
-///       recording.Chunk(data: <<"chunk2":utf8>>, delay_ms: 100),
+///       Chunk(data: <<"chunk1":utf8>>, delay_ms: 100),
+///       Chunk(data: <<"chunk2":utf8>>, delay_ms: 100),
 ///     ],
 ///   )
 /// }
@@ -143,13 +145,13 @@ pub type RecordedResponse {
 ///
 /// ## Examples
 ///
-/// ### Describe a chunk <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recording_chunk.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Describe a chunk <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recording_chunk.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{type Chunk, Chunk}
 ///
-/// pub fn greeting_chunk() -> recording.Chunk {
-///   recording.Chunk(
+/// pub fn greeting_chunk() -> Chunk {
+///   Chunk(
 ///     data: <<"Hello, ":utf8>>,
 ///     // 50ms delay before this chunk
 ///     delay_ms: 50,
@@ -172,16 +174,18 @@ pub type Chunk {
 ///
 /// ## Examples
 ///
-/// ### Pair a request with a response <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recording_recording.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Pair a request with a response <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recording_recording.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{
+///   type RecordedRequest, type RecordedResponse, type Recording, Recording,
+/// }
 ///
 /// pub fn pair(
-///   recorded_request: recording.RecordedRequest,
-///   recorded_response: recording.RecordedResponse,
-/// ) -> recording.Recording {
-///   recording.Recording(request: recorded_request, response: recorded_response)
+///   recorded_request: RecordedRequest,
+///   recorded_response: RecordedResponse,
+/// ) -> Recording {
+///   Recording(request: recorded_request, response: recorded_response)
 /// }
 /// ```
 pub type Recording {
@@ -201,13 +205,15 @@ pub type Recording {
 ///
 /// ## Examples
 ///
-/// ### Build a recording file <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recording_file.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a recording file <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recording_file.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{
+///   type Recording, type RecordingFile, RecordingFile,
+/// }
 ///
-/// pub fn file_of(entries: List(recording.Recording)) -> recording.RecordingFile {
-///   recording.RecordingFile(version: "1.0", entries: entries)
+/// pub fn file_of(entries: List(Recording)) -> RecordingFile {
+///   RecordingFile(version: "1.0", entries: entries)
 /// }
 /// ```
 ///
@@ -240,17 +246,19 @@ pub type RecordingFile {
 ///
 /// ## Examples
 ///
-/// ### Encode a recording file <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recording_encode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Encode a recording file <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recording_encode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recording
-/// import gleam/json
+/// import dream_http_client/recording.{
+///   type Recording, RecordingFile, encode_recording_file,
+/// }
+/// import gleam/json.{to_string}
 ///
-/// pub fn to_json_string(entries: List(recording.Recording)) -> String {
-///   let file = recording.RecordingFile(version: "1.0", entries: entries)
-///   let json_value = recording.encode_recording_file(file)
+/// pub fn to_json_string(entries: List(Recording)) -> String {
+///   let file = RecordingFile(version: "1.0", entries: entries)
+///   let json_value = encode_recording_file(file)
 ///   // Now write the string to disk
-///   json.to_string(json_value)
+///   to_string(json_value)
 /// }
 /// ```
 ///
@@ -415,28 +423,24 @@ fn encode_scheme(scheme: Scheme) -> Json {
 ///
 /// ## Examples
 ///
-/// ### Decode a recording file <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recording_decode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Decode a recording file <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recording_decode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recording
-/// import gleam/int
-/// import gleam/list
-/// import gleam/result
-/// import gleam/string
-/// import simplifile
+/// import dream_http_client/recording.{decode_recording_file}
+/// import gleam/int.{to_string}
+/// import gleam/list.{length}
+/// import gleam/result.{map_error, try}
+/// import gleam/string.{inspect}
+/// import simplifile.{read}
 ///
 /// pub fn count_entries(path: String) -> Result(String, String) {
 ///   // Read JSON from one recording file
-///   use json_content <- result.try(
-///     simplifile.read(path) |> result.map_error(string.inspect),
-///   )
+///   use json_content <- try(read(path) |> map_error(inspect))
 ///
 ///   // Decode it to a RecordingFile (each file holds one entry)
-///   case recording.decode_recording_file(json_content) {
+///   case decode_recording_file(json_content) {
 ///     Ok(file) ->
-///       Ok(
-///         "Loaded " <> int.to_string(list.length(file.entries)) <> " recording(s)",
-///       )
+///       Ok("Loaded " <> to_string(length(file.entries)) <> " recording(s)")
 ///     Error(reason) -> Error("Failed to decode: " <> reason)
 ///   }
 /// }

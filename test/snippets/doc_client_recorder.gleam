@@ -1,14 +1,14 @@
-import dream_http_client/client.{host, recorder}
-import dream_http_client/recorder.{directory, mode, start}
-import gleam/result
+import dream_http_client/client.{type ClientRequest, host, recorder}
+import dream_http_client/recorder.{Record, directory, mode, start}
+import gleam/result.{map}
 
 pub fn recorded_request(
   mocks_directory: String,
-) -> Result(client.ClientRequest, String) {
-  use rec <- result.map(
+) -> Result(ClientRequest, String) {
+  use rec <- map(
     recorder.new()
     |> directory(mocks_directory)
-    |> mode(recorder.Record)
+    |> mode(Record)
     |> start(),
   )
   client.new() |> host("api.example.com") |> recorder(rec)

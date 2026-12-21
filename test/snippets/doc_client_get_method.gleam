@@ -1,7 +1,7 @@
-import dream_http_client/client
-import gleam/http.{Post}
+import dream_http_client/client.{get_method, method, new}
+import gleam/http.{type Method, Post}
 
-pub fn request_method() -> http.Method {
-  let request = client.new() |> client.method(Post)
-  client.get_method(request)
+pub fn request_method() -> Method {
+  let request = new() |> method(Post)
+  get_method(request)
 }

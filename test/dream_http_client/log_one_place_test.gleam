@@ -5,10 +5,12 @@
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/int
-import gleam/list
-import gleam/string
-import simplifile
+import gleam/int.{to_string}
+import gleam/list.{any, filter, flat_map, index_map, map, sort}
+import gleam/string.{
+  compare, contains, inspect, split, starts_with, trim, trim_start,
+}
+import simplifile.{read, read_directory}
 
 const source_directory = "src/dream_http_client"
 
@@ -30,7 +32,7 @@ pub fn tests() -> TestSuite {
         let files = source_files()
 
         // Act
-        let log_lines = list.flat_map(files, log_lines_of)
+        let log_lines = flat_map(files, log_lines_of)
 
         // Assert
         log_lines
@@ -43,13 +45,13 @@ pub fn tests() -> TestSuite {
 }
 
 fn source_files() -> List(String) {
-  case simplifile.read_directory(source_directory) {
+  case read_directory(source_directory) {
     Ok(names) ->
       names
-      |> list.filter(fn(name) { name != log_module })
-      |> list.sort(string.compare)
+      |> filter(fn(name) { name != log_module })
+      |> sort(compare)
     Error(error) -> [
-      "cannot read " <> source_directory <> ": " <> string.inspect(error),
+      "cannot read " <> source_directory <> ": " <> inspect(error),
     ]
   }
 }
@@ -57,26 +59,21 @@ fn source_files() -> List(String) {
 /// Each code line of the file that calls a log function, as
 /// `"file:line: text"`. Comment lines and doc comments do not count.
 fn log_lines_of(name: String) -> List(String) {
-  case simplifile.read(source_directory <> "/" <> name) {
+  case read(source_directory <> "/" <> name) {
     Ok(content) ->
       content
-      |> string.split("\n")
-      |> list.index_map(fn(line, index) { #(index + 1, line) })
-      |> list.filter(fn(numbered) { is_log_call(numbered.1) })
-      |> list.map(fn(numbered) {
-        name
-        <> ":"
-        <> int.to_string(numbered.0)
-        <> ": "
-        <> string.trim(numbered.1)
+      |> split("\n")
+      |> index_map(fn(line, index) { #(index + 1, line) })
+      |> filter(fn(numbered) { is_log_call(numbered.1) })
+      |> map(fn(numbered) {
+        name <> ":" <> to_string(numbered.0) <> ": " <> trim(numbered.1)
       })
-    Error(error) -> [name <> ": " <> string.inspect(error)]
+    Error(error) -> [name <> ": " <> inspect(error)]
   }
 }
 
 fn is_log_call(line: String) -> Bool {
-  let code = string.trim_start(line)
-  let is_comment =
-    string.starts_with(code, "//") || string.starts_with(code, "%")
-  !is_comment && list.any(log_calls, fn(call) { string.contains(code, call) })
+  let code = trim_start(line)
+  let is_comment = starts_with(code, "//") || starts_with(code, "%")
+  !is_comment && any(log_calls, fn(call) { contains(code, call) })
 }

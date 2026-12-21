@@ -5,25 +5,25 @@
 //// `tls_server.with_default_certificate_authority_file` puts the default
 //// configuration back.
 
-import dream_http_client/client
+import dream_http_client/client.{certificate_authority_file, send}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/tls_server
-import gleam/result
+import fixtures/tls_server.{with, with_default_certificate_authority_file}
+import gleam/result.{map}
 
 pub fn tests() -> TestSuite {
   describe("default certificate authority", [
     it("send uses the default certificate authority file", fn() {
       // Arrange
-      use certificates <- tls_server.with(19_963)
-      use <- tls_server.with_default_certificate_authority_file(
+      use certificates <- with(19_963)
+      use <- with_default_certificate_authority_file(
         certificates.certificate_authority,
       )
       let request = tls_server.request(certificates.port)
 
       // Act
-      let body = client.send(request) |> result.map(fn(r) { r.body })
+      let body = send(request) |> map(fn(r) { r.body })
 
       // Assert
       body
@@ -33,16 +33,16 @@ pub fn tests() -> TestSuite {
     }),
     it("the request file wins over the default file", fn() {
       // Arrange
-      use certificates <- tls_server.with(19_964)
-      use <- tls_server.with_default_certificate_authority_file(
+      use certificates <- with(19_964)
+      use <- with_default_certificate_authority_file(
         certificates.other_certificate_authority,
       )
       let request =
         tls_server.request(certificates.port)
-        |> client.certificate_authority_file(certificates.certificate_authority)
+        |> certificate_authority_file(certificates.certificate_authority)
 
       // Act
-      let body = client.send(request) |> result.map(fn(r) { r.body })
+      let body = send(request) |> map(fn(r) { r.body })
 
       // Assert
       body

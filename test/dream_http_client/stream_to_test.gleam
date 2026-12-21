@@ -1,22 +1,33 @@
 //// Tests for stream_to() and cancel_stream(): message-based streaming to a
 //// typed inbox.
 
-import dream_http_client/client
-import dream_http_client/recorder.{directory, mode, start}
-import dream_http_client/recording
-import dream_http_client/storage
+import dream_http_client/client.{
+  type ClientRequest, type StreamMessage, ConnectFailed, Header, StreamEnd,
+  StreamError, StreamStart, TimedOut, TransportFailure, cancel_stream,
+  stream_failure_to_string, stream_to, timeout,
+}
+import dream_http_client/recorder.{
+  Playback, Record, directory, mode, new, start, stop,
+}
+import dream_http_client/recording.{
+  BlockingResponse, Recording, StreamingResponse,
+}
+import dream_http_client/storage.{load_recordings, save_recording_immediately}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/edge_server
-import fixtures/mailbox
-import fixtures/mock_server
-import fixtures/recorded
-import fixtures/stream_process
+import fixtures/edge_server.{with}
+import fixtures/mailbox.{drain, take}
+import fixtures/mock_server.{closed_port, get}
+import fixtures/recorded.{text_request}
+import fixtures/stream_process.{of}
 import fixtures/temp_directory
-import gleam/bit_array
-import gleam/erlang/process
-import gleam/list
+import gleam/bit_array.{concat}
+import gleam/erlang/process.{
+  Normal, is_alive, kill, monitor, new_selector, new_subject, receive,
+  select_specific_monitor, selector_receive, send, sleep_forever, spawn_unlinked,
+}
+import gleam/list.{filter_map}
 import gleam/result
 
 pub fn tests() -> TestSuite {
@@ -24,14 +35,13 @@ pub fn tests() -> TestSuite {
     group("a normal stream", [
       it("sends StreamStart, the Chunk and StreamEnd with exact values", fn() {
         // Arrange
-        use port <- edge_server.with("trailers")
-        let inbox = process.new_subject()
-        let assert Ok(request_id) =
-          client.stream_to(edge_server.request(port), inbox)
+        use port <- with("trailers")
+        let inbox = new_subject()
+        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
 
         // Act
-        let messages = mailbox.take(inbox, 3, 5000)
-        let rest = mailbox.drain(inbox)
+        let messages = take(inbox, 3, 5000)
+        let rest = drain(inbox)
 
         // Assert
         #(messages, rest)
@@ -39,13 +49,13 @@ pub fn tests() -> TestSuite {
         |> be_equal(
           #(
             [
-              client.StreamStart(request_id: request_id, headers: [
-                client.Header("transfer-encoding", "chunked"),
-                client.Header("trailer", "x-checksum"),
+              StreamStart(request_id: request_id, headers: [
+                Header("transfer-encoding", "chunked"),
+                Header("trailer", "x-checksum"),
               ]),
               client.Chunk(request_id: request_id, data: <<"hello">>),
-              client.StreamEnd(request_id: request_id, headers: [
-                client.Header("x-checksum", "abc"),
+              StreamEnd(request_id: request_id, headers: [
+                Header("x-checksum", "abc"),
               ]),
             ],
             [],
@@ -55,14 +65,13 @@ pub fn tests() -> TestSuite {
       }),
       it("sends each chunk in order, as it arrives", fn() {
         // Arrange
-        use port <- edge_server.with("chunks")
-        let inbox = process.new_subject()
-        let assert Ok(request_id) =
-          client.stream_to(edge_server.request(port), inbox)
+        use port <- with("chunks")
+        let inbox = new_subject()
+        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
 
         // Act
-        let messages = mailbox.take(inbox, 5, 5000)
-        let rest = mailbox.drain(inbox)
+        let messages = take(inbox, 5, 5000)
+        let rest = drain(inbox)
 
         // Assert
         #(messages, rest)
@@ -70,13 +79,13 @@ pub fn tests() -> TestSuite {
         |> be_equal(
           #(
             [
-              client.StreamStart(request_id: request_id, headers: [
-                client.Header("transfer-encoding", "chunked"),
+              StreamStart(request_id: request_id, headers: [
+                Header("transfer-encoding", "chunked"),
               ]),
               client.Chunk(request_id: request_id, data: <<"one">>),
               client.Chunk(request_id: request_id, data: <<"two">>),
               client.Chunk(request_id: request_id, data: <<"three">>),
-              client.StreamEnd(request_id: request_id, headers: []),
+              StreamEnd(request_id: request_id, headers: []),
             ],
             [],
           ),
@@ -87,14 +96,13 @@ pub fn tests() -> TestSuite {
     group("an empty body", [
       it("sends StreamStart then StreamEnd", fn() {
         // Arrange
-        use port <- edge_server.with("empty")
-        let inbox = process.new_subject()
-        let assert Ok(request_id) =
-          client.stream_to(edge_server.request(port), inbox)
+        use port <- with("empty")
+        let inbox = new_subject()
+        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
 
         // Act
-        let messages = mailbox.take(inbox, 2, 5000)
-        let rest = mailbox.drain(inbox)
+        let messages = take(inbox, 2, 5000)
+        let rest = drain(inbox)
 
         // Assert
         #(messages, rest)
@@ -102,10 +110,10 @@ pub fn tests() -> TestSuite {
         |> be_equal(
           #(
             [
-              client.StreamStart(request_id: request_id, headers: [
-                client.Header("content-length", "0"),
+              StreamStart(request_id: request_id, headers: [
+                Header("content-length", "0"),
               ]),
-              client.StreamEnd(request_id: request_id, headers: []),
+              StreamEnd(request_id: request_id, headers: []),
             ],
             [],
           ),
@@ -116,24 +124,21 @@ pub fn tests() -> TestSuite {
     group("a failing stream", [
       it("sends exactly one StreamError when the connection is refused", fn() {
         // Arrange
-        let inbox = process.new_subject()
-        let assert Ok(request_id) =
-          client.stream_to(mock_server.closed_port("/"), inbox)
+        let inbox = new_subject()
+        let assert Ok(request_id) = stream_to(closed_port("/"), inbox)
 
         // Act
-        let first = process.receive(inbox, 20_000)
-        let rest = mailbox.drain(inbox)
+        let first = receive(inbox, 20_000)
+        let rest = drain(inbox)
 
         // Assert
         #(first, rest)
         |> should
         |> be_equal(
           #(
-            Ok(client.StreamError(
+            Ok(StreamError(
               request_id: request_id,
-              error: client.TransportFailure(client.ConnectFailed(
-                "Connection refused",
-              )),
+              error: TransportFailure(ConnectFailed("Connection refused")),
             )),
             [],
           ),
@@ -142,14 +147,14 @@ pub fn tests() -> TestSuite {
       }),
       it("ends with exactly one StreamError when the body times out", fn() {
         // Arrange
-        use port <- edge_server.with("stall_body")
-        let inbox = process.new_subject()
-        let request = edge_server.request(port) |> client.timeout(300)
-        let assert Ok(request_id) = client.stream_to(request, inbox)
+        use port <- with("stall_body")
+        let inbox = new_subject()
+        let request = edge_server.request(port) |> timeout(300)
+        let assert Ok(request_id) = stream_to(request, inbox)
 
         // Act
-        let messages = mailbox.take(inbox, 2, 5000)
-        let rest = mailbox.drain(inbox)
+        let messages = take(inbox, 2, 5000)
+        let rest = drain(inbox)
 
         // Assert
         #(messages, rest)
@@ -157,12 +162,12 @@ pub fn tests() -> TestSuite {
         |> be_equal(
           #(
             [
-              client.StreamStart(request_id: request_id, headers: [
-                client.Header("content-length", "10"),
+              StreamStart(request_id: request_id, headers: [
+                Header("content-length", "10"),
               ]),
-              client.StreamError(
+              StreamError(
                 request_id: request_id,
-                error: client.TransportFailure(client.TimedOut(300)),
+                error: TransportFailure(TimedOut(300)),
               ),
             ],
             [],
@@ -172,7 +177,7 @@ pub fn tests() -> TestSuite {
       }),
       it("ends with exactly one StreamError when the stream drops", fn() {
         // Arrange
-        let request = mock_server.get("/stream/drop")
+        let request = get("/stream/drop")
 
         // Act
         let endings = stream_to_endings(request)
@@ -185,7 +190,7 @@ pub fn tests() -> TestSuite {
       }),
       it("ends with exactly one StreamError on a 500 response", fn() {
         // Arrange
-        let request = mock_server.get("/stream/error")
+        let request = get("/stream/error")
 
         // Act
         let endings = stream_to_endings(request)
@@ -204,15 +209,15 @@ pub fn tests() -> TestSuite {
         // Arrange
         // The server sends the headers, then no body. Without the cancel,
         // the stream would send a TimedOut StreamError after 1 second.
-        use port <- edge_server.with("stall_body")
-        let inbox = process.new_subject()
-        let request = edge_server.request(port) |> client.timeout(1000)
-        let assert Ok(request_id) = client.stream_to(request, inbox)
-        let assert Ok(client.StreamStart(..)) = process.receive(inbox, 5000)
+        use port <- with("stall_body")
+        let inbox = new_subject()
+        let request = edge_server.request(port) |> timeout(1000)
+        let assert Ok(request_id) = stream_to(request, inbox)
+        let assert Ok(StreamStart(..)) = receive(inbox, 5000)
 
         // Act
-        client.cancel_stream(request_id)
-        let after_cancel = process.receive(inbox, 2500)
+        cancel_stream(request_id)
+        let after_cancel = receive(inbox, 2500)
 
         // Assert
         after_cancel
@@ -222,35 +227,33 @@ pub fn tests() -> TestSuite {
       }),
       it("ends the stream process before it returns", fn() {
         // Arrange
-        use port <- edge_server.with("stall_body")
-        let inbox = process.new_subject()
-        let assert Ok(request_id) =
-          client.stream_to(edge_server.request(port), inbox)
-        let stream_pid = stream_process.of(request_id)
+        use port <- with("stall_body")
+        let inbox = new_subject()
+        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
+        let stream_pid = of(request_id)
 
         // Act
-        client.cancel_stream(request_id)
+        cancel_stream(request_id)
 
         // Assert
-        process.is_alive(stream_pid)
+        is_alive(stream_pid)
         |> should
         |> be_equal(False)
         |> or_fail_with("The stream process should have stopped")
       }),
       it("returns Nil for a stream that has ended", fn() {
         // Arrange
-        use port <- edge_server.with("empty")
-        let inbox = process.new_subject()
-        let assert Ok(request_id) =
-          client.stream_to(edge_server.request(port), inbox)
-        let stream_monitor = process.monitor(stream_process.of(request_id))
+        use port <- with("empty")
+        let inbox = new_subject()
+        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
+        let stream_monitor = monitor(of(request_id))
         let assert Ok(Nil) =
-          process.new_selector()
-          |> process.select_specific_monitor(stream_monitor, fn(_down) { Nil })
-          |> process.selector_receive(5000)
+          new_selector()
+          |> select_specific_monitor(stream_monitor, fn(_down) { Nil })
+          |> selector_receive(5000)
 
         // Act
-        let value = client.cancel_stream(request_id)
+        let value = cancel_stream(request_id)
 
         // Assert
         value
@@ -260,14 +263,13 @@ pub fn tests() -> TestSuite {
       }),
       it("returns Nil when it cancels the same stream twice", fn() {
         // Arrange
-        use port <- edge_server.with("stall_body")
-        let inbox = process.new_subject()
-        let assert Ok(request_id) =
-          client.stream_to(edge_server.request(port), inbox)
+        use port <- with("stall_body")
+        let inbox = new_subject()
+        let assert Ok(request_id) = stream_to(edge_server.request(port), inbox)
 
         // Act
-        let first = client.cancel_stream(request_id)
-        let second = client.cancel_stream(request_id)
+        let first = cancel_stream(request_id)
+        let second = cancel_stream(request_id)
 
         // Assert
         #(first, second)
@@ -281,52 +283,50 @@ pub fn tests() -> TestSuite {
         // Arrange
         // The server sends the headers, then no body. A stream that kept
         // running would send a TimedOut StreamError after 1 second.
-        use port <- edge_server.with("stall_body")
-        let inbox = process.new_subject()
-        let request_ids = process.new_subject()
-        let request = edge_server.request(port) |> client.timeout(1000)
+        use port <- with("stall_body")
+        let inbox = new_subject()
+        let request_ids = new_subject()
+        let request = edge_server.request(port) |> timeout(1000)
         let owner =
-          process.spawn_unlinked(fn() {
-            let assert Ok(request_id) = client.stream_to(request, inbox)
-            process.send(request_ids, request_id)
-            process.sleep_forever()
+          spawn_unlinked(fn() {
+            let assert Ok(request_id) = stream_to(request, inbox)
+            send(request_ids, request_id)
+            sleep_forever()
           })
-        let assert Ok(request_id) = process.receive(request_ids, 5000)
-        let assert Ok(client.StreamStart(..)) = process.receive(inbox, 5000)
-        let stream_monitor = process.monitor(stream_process.of(request_id))
+        let assert Ok(request_id) = receive(request_ids, 5000)
+        let assert Ok(StreamStart(..)) = receive(inbox, 5000)
+        let stream_monitor = monitor(of(request_id))
 
         // Act
-        process.kill(owner)
+        kill(owner)
         let stream_exit =
-          process.new_selector()
-          |> process.select_specific_monitor(stream_monitor, fn(down) {
-            down.reason
-          })
-          |> process.selector_receive(5000)
-        let after_exit = process.receive(inbox, 2500)
+          new_selector()
+          |> select_specific_monitor(stream_monitor, fn(down) { down.reason })
+          |> selector_receive(5000)
+        let after_exit = receive(inbox, 2500)
 
         // Assert
         #(stream_exit, after_exit)
         |> should
-        |> be_equal(#(Ok(process.Normal), Error(Nil)))
+        |> be_equal(#(Ok(Normal), Error(Nil)))
         |> or_fail_with("The stream should stop and send nothing more")
       }),
     ]),
     group("two concurrent streams", [
       it("keep their own request_id on each message", fn() {
         // Arrange
-        use chunks_port <- edge_server.with("chunks")
-        use trailers_port <- edge_server.with("trailers")
-        let inbox = process.new_subject()
+        use chunks_port <- with("chunks")
+        use trailers_port <- with("trailers")
+        let inbox = new_subject()
         let assert Ok(chunks_id) =
-          client.stream_to(edge_server.request(chunks_port), inbox)
+          stream_to(edge_server.request(chunks_port), inbox)
         let assert Ok(trailers_id) =
-          client.stream_to(edge_server.request(trailers_port), inbox)
+          stream_to(edge_server.request(trailers_port), inbox)
 
         // Act
-        let messages = mailbox.take(inbox, 8, 5000)
+        let messages = take(inbox, 8, 5000)
         let chunks_body =
-          list.filter_map(messages, fn(message) {
+          filter_map(messages, fn(message) {
             case message {
               client.Chunk(request_id: request_id, data: data)
                 if request_id == chunks_id
@@ -334,9 +334,9 @@ pub fn tests() -> TestSuite {
               _ -> Error(Nil)
             }
           })
-          |> bit_array.concat
+          |> concat
         let trailers_body =
-          list.filter_map(messages, fn(message) {
+          filter_map(messages, fn(message) {
             case message {
               client.Chunk(request_id: request_id, data: data)
                 if request_id == trailers_id
@@ -344,7 +344,7 @@ pub fn tests() -> TestSuite {
               _ -> Error(Nil)
             }
           })
-          |> bit_array.concat
+          |> concat
 
         // Assert
         #(chunks_body, trailers_body)
@@ -357,30 +357,26 @@ pub fn tests() -> TestSuite {
       it("saves the stream in record mode", fn() {
         // Arrange
         let path = temp_directory.path("stream_to_records")
-        let assert Ok(rec) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
-        use port <- edge_server.with("chunks")
-        let inbox = process.new_subject()
+        let assert Ok(rec) = new() |> directory(path) |> mode(Record) |> start()
+        use port <- with("chunks")
+        let inbox = new_subject()
         let request = edge_server.request(port) |> client.recorder(rec)
-        let assert Ok(_request_id) = client.stream_to(request, inbox)
+        let assert Ok(_request_id) = stream_to(request, inbox)
 
         // Act
-        let _messages = mailbox.take(inbox, 5, 5000)
-        let assert Ok(Nil) = recorder.stop(rec)
+        let _messages = take(inbox, 5, 5000)
+        let assert Ok(Nil) = stop(rec)
         let value =
-          storage.load_recordings(path)
+          load_recordings(path)
           |> result.map(
             list.map(_, fn(entry) {
               case entry.response {
-                recording.StreamingResponse(status, _headers, recorded_chunks) -> #(
+                StreamingResponse(status, _headers, recorded_chunks) -> #(
                   status,
                   list.map(recorded_chunks, fn(chunk) { chunk.data })
-                    |> bit_array.concat,
+                    |> concat,
                 )
-                recording.BlockingResponse(status, _headers, _body) -> #(
-                  status,
-                  <<>>,
-                )
+                BlockingResponse(status, _headers, _body) -> #(status, <<>>)
               }
             }),
           )
@@ -395,11 +391,11 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("stream_to_playback")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recording.StreamingResponse(
+            Recording(
+              request: text_request(),
+              response: StreamingResponse(
                 status: 200,
                 headers: [#("content-type", "text/plain")],
                 chunks: [
@@ -411,18 +407,18 @@ pub fn tests() -> TestSuite {
             "k",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
-        let inbox = process.new_subject()
-        let request = mock_server.get("/text") |> client.recorder(rec)
-        let assert Ok(request_id) = client.stream_to(request, inbox)
+        let inbox = new_subject()
+        let request = get("/text") |> client.recorder(rec)
+        let assert Ok(request_id) = stream_to(request, inbox)
 
         // Act
-        let messages = mailbox.take(inbox, 4, 5000)
-        let rest = mailbox.drain(inbox)
-        let assert Ok(Nil) = recorder.stop(rec)
+        let messages = take(inbox, 4, 5000)
+        let rest = drain(inbox)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         #(messages, rest)
@@ -430,12 +426,12 @@ pub fn tests() -> TestSuite {
         |> be_equal(
           #(
             [
-              client.StreamStart(request_id: request_id, headers: [
-                client.Header("content-type", "text/plain"),
+              StreamStart(request_id: request_id, headers: [
+                Header("content-type", "text/plain"),
               ]),
               client.Chunk(request_id: request_id, data: <<"one ">>),
               client.Chunk(request_id: request_id, data: <<"two">>),
-              client.StreamEnd(request_id: request_id, headers: []),
+              StreamEnd(request_id: request_id, headers: []),
             ],
             [],
           ),
@@ -448,24 +444,24 @@ pub fn tests() -> TestSuite {
 
 // Runs `request` with stream_to() until its stream process stops, and
 // returns each StreamEnd and StreamError message, oldest first.
-fn stream_to_endings(request: client.ClientRequest) -> List(String) {
-  let inbox = process.new_subject()
-  let assert Ok(request_id) = client.stream_to(request, inbox)
-  let stream_monitor = process.monitor(stream_process.of(request_id))
+fn stream_to_endings(request: ClientRequest) -> List(String) {
+  let inbox = new_subject()
+  let assert Ok(request_id) = stream_to(request, inbox)
+  let stream_monitor = monitor(of(request_id))
   let assert Ok(_down) =
-    process.new_selector()
-    |> process.select_specific_monitor(stream_monitor, fn(down) { down })
-    |> process.selector_receive(20_000)
-  mailbox.drain(inbox)
-  |> list.filter_map(describe_ending)
+    new_selector()
+    |> select_specific_monitor(stream_monitor, fn(down) { down })
+    |> selector_receive(20_000)
+  drain(inbox)
+  |> filter_map(describe_ending)
 }
 
-fn describe_ending(message: client.StreamMessage) -> Result(String, Nil) {
+fn describe_ending(message: StreamMessage) -> Result(String, Nil) {
   case message {
-    client.StreamEnd(..) -> Ok("StreamEnd")
-    client.StreamError(error: error, ..) ->
-      Ok("StreamError: " <> client.stream_failure_to_string(error))
-    client.StreamStart(..) -> Error(Nil)
+    StreamEnd(..) -> Ok("StreamEnd")
+    StreamError(error: error, ..) ->
+      Ok("StreamError: " <> stream_failure_to_string(error))
+    StreamStart(..) -> Error(Nil)
     client.Chunk(..) -> Error(Nil)
   }
 }

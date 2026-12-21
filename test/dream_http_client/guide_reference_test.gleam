@@ -2,13 +2,23 @@
 //// Each test reads the defaults with the getters and asserts the values
 //// that the reference tables show.
 
-import dream_http_client/client.{LogWarning}
-import dream_http_client/recorder
+import dream_http_client/client.{
+  LogWarning, get_auto_redirect, get_body, get_certificate_authority_file,
+  get_closing_timeout, get_connect_timeout,
+  get_default_certificate_authority_file, get_default_connect_timeout,
+  get_domain_lookup_timeout, get_headers, get_host, get_idle_timeout,
+  get_initial_connection_window_size, get_initial_stream_window_size,
+  get_keepalive, get_keepalive_tolerance, get_log_level,
+  get_max_concurrent_streams, get_max_connections, get_method, get_path,
+  get_pool, get_port, get_protocols, get_query, get_recorder, get_scheme,
+  get_timeout, get_tls_handshake_timeout, transport_config,
+}
+import dream_http_client/recorder.{Record, mode, start}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/http
-import gleam/option.{None}
+import gleam/http.{Get, Https}
+import gleam/option.{None, is_none}
 
 pub fn tests() -> TestSuite {
   describe("settings reference", [
@@ -16,8 +26,8 @@ pub fn tests() -> TestSuite {
       // Act
       let started =
         recorder.new()
-        |> recorder.mode(recorder.Record)
-        |> recorder.start()
+        |> mode(Record)
+        |> start()
 
       // Assert
       started
@@ -31,22 +41,20 @@ pub fn tests() -> TestSuite {
 
       // Act
       let defaults = #(
-        client.get_method(request),
-        client.get_scheme(request),
-        client.get_host(request),
-        client.get_port(request),
-        client.get_path(request),
-        client.get_query(request),
-        client.get_headers(request),
-        client.get_body(request),
+        get_method(request),
+        get_scheme(request),
+        get_host(request),
+        get_port(request),
+        get_path(request),
+        get_query(request),
+        get_headers(request),
+        get_body(request),
       )
 
       // Assert
       defaults
       |> should
-      |> be_equal(
-        #(http.Get, http.Https, "localhost", None, "", None, [], <<>>),
-      )
+      |> be_equal(#(Get, Https, "localhost", None, "", None, [], <<>>))
       |> or_fail_with("The request table should match client.new()")
     }),
     it("a new request leaves the connection settings unset", fn() {
@@ -55,13 +63,13 @@ pub fn tests() -> TestSuite {
 
       // Act
       let unset = #(
-        client.get_timeout(request),
-        client.get_connect_timeout(request),
-        client.get_auto_redirect(request),
-        client.get_protocols(request),
-        client.get_certificate_authority_file(request),
-        client.get_pool(request),
-        option.is_none(client.get_recorder(request)),
+        get_timeout(request),
+        get_connect_timeout(request),
+        get_auto_redirect(request),
+        get_protocols(request),
+        get_certificate_authority_file(request),
+        get_pool(request),
+        is_none(get_recorder(request)),
       )
 
       // Assert
@@ -72,23 +80,23 @@ pub fn tests() -> TestSuite {
     }),
     it("transport_config has the defaults of the transport table", fn() {
       // Arrange
-      let config = client.transport_config()
+      let config = transport_config()
 
       // Act
       let defaults = #(
-        client.get_max_connections(config),
-        client.get_idle_timeout(config),
-        client.get_default_connect_timeout(config),
-        client.get_domain_lookup_timeout(config),
-        client.get_tls_handshake_timeout(config),
-        client.get_keepalive(config),
-        client.get_keepalive_tolerance(config),
-        client.get_max_concurrent_streams(config),
-        client.get_initial_connection_window_size(config),
-        client.get_initial_stream_window_size(config),
-        client.get_closing_timeout(config),
-        client.get_default_certificate_authority_file(config),
-        client.get_log_level(config),
+        get_max_connections(config),
+        get_idle_timeout(config),
+        get_default_connect_timeout(config),
+        get_domain_lookup_timeout(config),
+        get_tls_handshake_timeout(config),
+        get_keepalive(config),
+        get_keepalive_tolerance(config),
+        get_max_concurrent_streams(config),
+        get_initial_connection_window_size(config),
+        get_initial_stream_window_size(config),
+        get_closing_timeout(config),
+        get_default_certificate_authority_file(config),
+        get_log_level(config),
       )
 
       // Assert

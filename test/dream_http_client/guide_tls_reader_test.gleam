@@ -3,12 +3,12 @@
 //// writes.
 
 import dream_test/suite.{type TestSuite}
-import snippets/guide_tls_testing.{TestFiles}
+import snippets/guide_tls_testing.{TestFiles, tests_with}
 
 pub fn tests() -> TestSuite {
   let #(certfile, keyfile, ca_file, _other) =
     write_certificates("build/test_tls/guide_tls_reader")
-  guide_tls_testing.tests_with(TestFiles(certfile:, keyfile:, ca_file:))
+  tests_with(TestFiles(certfile:, keyfile:, ca_file:))
 }
 
 @external(erlang, "certificate_authority_ffi", "write_certificates")

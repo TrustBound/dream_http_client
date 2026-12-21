@@ -1,7 +1,9 @@
-import dream_http_client/client.{LogInfo}
+import dream_http_client/client.{
+  LogInfo, configure_transport, log_level, transport_config,
+}
 
 pub fn info_lines() -> Nil {
-  client.transport_config()
-  |> client.log_level(LogInfo)
-  |> client.configure_transport()
+  transport_config()
+  |> log_level(LogInfo)
+  |> configure_transport()
 }

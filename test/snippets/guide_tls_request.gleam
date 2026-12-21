@@ -6,13 +6,13 @@
 
 import dream_http_client/client.{
   type ClientRequest, type HttpResponse, type SendError,
-  certificate_authority_file, host, path, port, send,
+  certificate_authority_file, host, new, path, port, send,
 }
 
 /// The base request of the internal service. Every request to it trusts
 /// the certificate authority in `ca_file`, and only that one.
 pub fn internal_api(service_port: Int, ca_file: String) -> ClientRequest {
-  client.new()
+  new()
   |> host("localhost")
   |> port(service_port)
   |> certificate_authority_file(ca_file)

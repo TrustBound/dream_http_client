@@ -7,19 +7,24 @@
 //// is a file in `test/outputs/`, and the tests compare it with the real
 //// output.
 
-import dream_http_client/client.{type SendError}
+import dream_http_client/client.{
+  type HttpResponse, type LogLevel, type SendError, LogDebug, LogError, LogInfo,
+  LogNone, LogWarning, configure_transport, get_idle_timeout,
+  get_max_concurrent_streams, get_max_connections, host, idle_timeout, log_level,
+  new, scheme, send, timeout, transport_config,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/application.{connection_count, restart_application}
-import fixtures/edge_server
-import fixtures/log_capture
-import fixtures/mock_server
-import fixtures/output_file
-import gleam/http
-import gleam/int
-import gleam/list
-import gleam/string
+import fixtures/edge_server.{with}
+import fixtures/log_capture.{capture}
+import fixtures/mock_server.{get}
+import fixtures/output_file.{read}
+import gleam/http.{Http}
+import gleam/int.{to_string}
+import gleam/list.{append, each, map, repeat, sort, unique}
+import gleam/string.{compare, inspect, join}
 import snippets/guide_connections_http2.{feed_request}
 import snippets/guide_connections_limit.{limit_connections}
 import snippets/guide_connections_parallel.{send_all}
@@ -33,12 +38,12 @@ pub fn tests() -> TestSuite {
     group("step 1: how connections are reused", [
       it("the connections after each round of requests", fn() {
         // Arrange
-        let requests = list.repeat(mock_server.get("/stream/fast"), 4)
+        let requests = repeat(get("/stream/fast"), 4)
 
         // Act
         restart_application()
-        list.each(requests, fn(request) {
-          let _response = client.send(request)
+        each(requests, fn(request) {
+          let _response = send(request)
           Nil
         })
         let one_after_another = connection_count()
@@ -51,7 +56,7 @@ pub fn tests() -> TestSuite {
           "send() four times, one after another, to /stream/fast   -> "
             <> connections(one_after_another),
           "send_all of four requests to /stream/fast                -> "
-            <> string.inspect(at_once)
+            <> inspect(at_once)
             <> ", "
             <> connections(at_once_count),
           "send_all of the same four requests again                 -> "
@@ -61,7 +66,7 @@ pub fn tests() -> TestSuite {
         // Assert
         output_file.lines(lines)
         |> should
-        |> be_equal(output_file.read("guide_connections_step_1"))
+        |> be_equal(read("guide_connections_step_1"))
         |> or_fail_with("Each running HTTP/1.1 request needs a connection")
       }),
     ]),
@@ -70,29 +75,29 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         let api =
-          client.new()
-          |> client.scheme(http.Http)
-          |> client.host("localhost")
+          new()
+          |> scheme(Http)
+          |> host("localhost")
           |> client.port(mock_server.port())
         let request = feed_request(api)
 
         // Act
-        let statuses = send_all(list.repeat(request, 4))
+        let statuses = send_all(repeat(request, 4))
         let lines = [
-          string.inspect(statuses) <> ", " <> connections(connection_count()),
+          inspect(statuses) <> ", " <> connections(connection_count()),
         ]
 
         // Assert
         output_file.lines(lines)
         |> should
-        |> be_equal(output_file.read("guide_connections_step_2"))
+        |> be_equal(read("guide_connections_step_2"))
         |> or_fail_with("HTTP/2 multiplexes the requests")
       }),
     ]),
     group("step 3: a limit", [
       it("the default limit is 50 connections to a host", fn() {
         // Act
-        let limit = client.get_max_connections(client.transport_config())
+        let limit = get_max_connections(transport_config())
 
         // Assert
         limit
@@ -102,20 +107,20 @@ pub fn tests() -> TestSuite {
       }),
       it("four requests at a limit of two, with and without a timeout", fn() {
         // Arrange
-        let request = mock_server.get("/stream/fast")
+        let request = get("/stream/fast")
         restart_application()
         limit_connections(2)
 
         // Act
-        let statuses = send_all(list.repeat(request, 4))
+        let statuses = send_all(repeat(request, 4))
         let count = connection_count()
         let outcomes =
-          send_all(list.repeat(request |> client.timeout(500), 4))
+          send_all(repeat(request |> timeout(500), 4))
           |> describe_all()
-        client.configure_transport(client.transport_config())
+        configure_transport(transport_config())
         let lines = [
           "send_all of four requests            -> "
-            <> string.inspect(statuses)
+            <> inspect(statuses)
             <> ", "
             <> connections(count),
           "the same with timeout(500) on each   -> " <> counted(outcomes),
@@ -124,7 +129,7 @@ pub fn tests() -> TestSuite {
         // Assert
         output_file.lines(lines)
         |> should
-        |> be_equal(output_file.read("guide_connections_step_3"))
+        |> be_equal(read("guide_connections_step_3"))
         |> or_fail_with("Two requests wait, and time out after 500 ms")
       }),
     ]),
@@ -134,23 +139,23 @@ pub fn tests() -> TestSuite {
         restart_application()
         let reports = reports_pool()
         let api =
-          client.new()
-          |> client.scheme(http.Http)
-          |> client.host("localhost")
+          new()
+          |> scheme(Http)
+          |> host("localhost")
           |> client.port(mock_server.port())
-        let pooled = list.repeat(report_request(api, reports), 3)
-        let others = list.repeat(mock_server.get("/stream/fast"), 2)
+        let pooled = repeat(report_request(api, reports), 3)
+        let others = repeat(get("/stream/fast"), 2)
 
         // Act
-        let statuses = send_all(list.append(pooled, others))
+        let statuses = send_all(append(pooled, others))
         let lines = [
-          string.inspect(statuses) <> ", " <> connections(connection_count()),
+          inspect(statuses) <> ", " <> connections(connection_count()),
         ]
 
         // Assert
         output_file.lines(lines)
         |> should
-        |> be_equal(output_file.read("guide_connections_step_4"))
+        |> be_equal(read("guide_connections_step_4"))
         |> or_fail_with("One connection for the pool, two for the others")
       }),
     ]),
@@ -161,9 +166,9 @@ pub fn tests() -> TestSuite {
 
         // Assert
         #(
-          client.get_max_connections(config),
-          client.get_idle_timeout(config),
-          client.get_max_concurrent_streams(config),
+          get_max_connections(config),
+          get_idle_timeout(config),
+          get_max_concurrent_streams(config),
         )
         |> should
         |> be_equal(#(200, 120_000, 500))
@@ -178,10 +183,9 @@ pub fn tests() -> TestSuite {
 
           // Act
           configure_busy_service()
-          let _statuses =
-            send_all(list.repeat(mock_server.get("/stream/fast"), 4))
+          let _statuses = send_all(repeat(get("/stream/fast"), 4))
           let count = connection_count()
-          client.configure_transport(client.transport_config())
+          configure_transport(transport_config())
 
           // Assert
           count
@@ -196,13 +200,12 @@ pub fn tests() -> TestSuite {
         limit_connections(2)
 
         // Act
-        client.transport_config()
-        |> client.idle_timeout(30_000)
-        |> client.configure_transport()
-        let _statuses =
-          send_all(list.repeat(mock_server.get("/stream/fast"), 4))
+        transport_config()
+        |> idle_timeout(30_000)
+        |> configure_transport()
+        let _statuses = send_all(repeat(get("/stream/fast"), 4))
         let count = connection_count()
-        client.configure_transport(client.transport_config())
+        configure_transport(transport_config())
 
         // Assert
         count
@@ -218,7 +221,7 @@ pub fn tests() -> TestSuite {
 
         // Act
         let #(_result, lines) =
-          log_capture.capture(
+          capture(
             fn() { send_to_edge_server("close_after_response") },
             0,
             quiet_wait_ms,
@@ -235,15 +238,11 @@ pub fn tests() -> TestSuite {
         fn() {
           // Arrange
           restart_application()
-          use port <- edge_server.with("close")
+          use port <- with("close")
 
           // Act
           let #(_result, lines) =
-            log_capture.capture(
-              fn() { client.send(edge_server.request(port)) },
-              2,
-              log_wait_ms,
-            )
+            capture(fn() { send(edge_server.request(port)) }, 2, log_wait_ms)
 
           // Assert
           lines
@@ -258,13 +257,13 @@ pub fn tests() -> TestSuite {
 
         // Act
         let #(_results, lines) =
-          log_capture.capture(
+          capture(
             fn() {
               #(
                 send_to_edge_server("close_after_response"),
                 send_to_edge_server("close"),
-                client.send(mock_server.get("/unknown-encoding")),
-                client.send(mock_server.get("/corrupted-gzip")),
+                send(get("/unknown-encoding")),
+                send(get("/corrupted-gzip")),
               )
             },
             4,
@@ -272,43 +271,43 @@ pub fn tests() -> TestSuite {
           )
 
         // Assert
-        output_file.lines(list.sort(list.unique(lines), string.compare))
+        output_file.lines(sort(unique(lines), compare))
         |> should
-        |> be_equal(output_file.read("guide_connections_step_6"))
+        |> be_equal(read("guide_connections_step_6"))
         |> or_fail_with("The three warnings")
       }),
       it("LogInfo shows the lines that the guide shows", fn() {
         // Arrange
         restart_application()
-        client.transport_config()
-        |> client.log_level(client.LogInfo)
-        |> client.configure_transport()
+        transport_config()
+        |> log_level(LogInfo)
+        |> configure_transport()
 
         // Act
         let #(_results, lines) =
-          log_capture.capture(
+          capture(
             fn() {
               #(
                 send_to_edge_server("close_after_response"),
                 send_to_edge_server("close"),
-                client.send(mock_server.get("/unknown-encoding")),
-                client.send(mock_server.get("/corrupted-gzip")),
+                send(get("/unknown-encoding")),
+                send(get("/corrupted-gzip")),
               )
             },
             5,
             log_wait_ms,
           )
-        client.configure_transport(client.transport_config())
+        configure_transport(transport_config())
 
         // Assert
-        output_file.lines(list.sort(list.unique(lines), string.compare))
+        output_file.lines(sort(unique(lines), compare))
         |> should
-        |> be_equal(output_file.read("guide_connections_step_6_info"))
+        |> be_equal(read("guide_connections_step_6_info"))
         |> or_fail_with("The info line and the three warnings")
       }),
       it("LogInfo shows the info line and the warning", fn() {
         // Arrange
-        let level = client.LogInfo
+        let level = LogInfo
 
         // Act
         let lines = log_lines_at(level, 3)
@@ -321,7 +320,7 @@ pub fn tests() -> TestSuite {
       }),
       it("LogDebug shows the info line and the warning", fn() {
         // Arrange
-        let level = client.LogDebug
+        let level = LogDebug
 
         // Act
         let lines = log_lines_at(level, 3)
@@ -334,7 +333,7 @@ pub fn tests() -> TestSuite {
       }),
       it("LogWarning shows the warning only", fn() {
         // Arrange
-        let level = client.LogWarning
+        let level = LogWarning
 
         // Act
         let lines = log_lines_at(level, 2)
@@ -347,7 +346,7 @@ pub fn tests() -> TestSuite {
       }),
       it("LogError shows nothing, because the client logs no errors", fn() {
         // Arrange
-        let level = client.LogError
+        let level = LogError
 
         // Act
         let lines = log_lines_at(level, 0)
@@ -360,7 +359,7 @@ pub fn tests() -> TestSuite {
       }),
       it("LogNone shows nothing", fn() {
         // Arrange
-        let level = client.LogNone
+        let level = LogNone
 
         // Act
         let lines = log_lines_at(level, 0)
@@ -401,13 +400,13 @@ const connection_down_line =
 /// warning). It waits for `count` lines: the info line and one warning for
 /// each of the two connections that the second GET uses, or fewer when the
 /// level hides some. The transport configuration goes back to the defaults.
-fn log_lines_at(level: client.LogLevel, count: Int) -> List(String) {
+fn log_lines_at(level: LogLevel, count: Int) -> List(String) {
   restart_application()
-  client.transport_config()
-  |> client.log_level(level)
-  |> client.configure_transport()
+  transport_config()
+  |> log_level(level)
+  |> configure_transport()
   let #(_results, lines) =
-    log_capture.capture(
+    capture(
       fn() {
         #(
           send_to_edge_server("close_after_response"),
@@ -417,23 +416,21 @@ fn log_lines_at(level: client.LogLevel, count: Int) -> List(String) {
       count,
       wait_for(count),
     )
-  client.configure_transport(client.transport_config())
+  configure_transport(transport_config())
   lines
-  |> list.unique()
-  |> list.sort(string.compare)
+  |> unique()
+  |> sort(compare)
 }
 
 /// A GET to a new edge server that plays `scenario`.
-fn send_to_edge_server(
-  scenario: String,
-) -> Result(client.HttpResponse, SendError) {
-  edge_server.with(scenario, fn(port) { client.send(edge_server.request(port)) })
+fn send_to_edge_server(scenario: String) -> Result(HttpResponse, SendError) {
+  with(scenario, fn(port) { send(edge_server.request(port)) })
 }
 
 fn connections(count: Int) -> String {
   case count {
     1 -> "1 connection"
-    _ -> int.to_string(count) <> " connections"
+    _ -> to_string(count) <> " connections"
   }
 }
 
@@ -441,13 +438,13 @@ fn connections(count: Int) -> String {
 /// `two Ok(200), two Error(RequestError(TimedOut(500)))`.
 fn counted(outcomes: List(String)) -> String {
   outcomes
-  |> list.unique()
-  |> list.sort(fn(first, second) { string.compare(second, first) })
-  |> list.map(fn(outcome) {
+  |> unique()
+  |> sort(fn(first, second) { compare(second, first) })
+  |> map(fn(outcome) {
     let count = list.count(outcomes, fn(other) { other == outcome })
     number_word(count) <> " " <> outcome
   })
-  |> string.join(", ")
+  |> join(", ")
 }
 
 fn number_word(count: Int) -> String {
@@ -456,7 +453,7 @@ fn number_word(count: Int) -> String {
     2 -> "two"
     3 -> "three"
     4 -> "four"
-    _ -> int.to_string(count)
+    _ -> to_string(count)
   }
 }
 
@@ -464,6 +461,6 @@ fn number_word(count: Int) -> String {
 /// connection first are not always the same ones.
 fn describe_all(statuses: List(Result(Int, SendError))) -> List(String) {
   statuses
-  |> list.map(string.inspect)
-  |> list.sort(string.compare)
+  |> map(inspect)
+  |> sort(compare)
 }

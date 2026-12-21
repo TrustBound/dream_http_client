@@ -1,29 +1,32 @@
 //// HTTP/2 over cleartext (h2c) against the local mock server.
 
-import dream_http_client/client.{Header, Http1Only, Http2Only}
+import dream_http_client/client.{
+  Header, Http1Only, Http2Only, RequestError, ResponseError, body,
+  cancel_stream_handle, on_stream_chunk, on_stream_end, on_stream_error,
+  on_stream_start, protocols, start_stream, stream_yielder,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/mailbox
-import fixtures/mock_server
-import gleam/bytes_tree
-import gleam/erlang/process
-import gleam/http
-import gleam/list
-import gleam/result
-import gleam/string
-import gleam/yielder
+import fixtures/mailbox.{drain_bits, take}
+import fixtures/mock_server.{get}
+import gleam/bytes_tree.{concat, to_bit_array}
+import gleam/erlang/process.{new_subject, receive, spawn_unlinked}
+import gleam/http.{Post}
+import gleam/list.{each, find}
+import gleam/result.{all, map, map_error, try}
+import gleam/string.{lowercase}
+import gleam/yielder.{to_list}
 
 pub fn tests() -> TestSuite {
   describe("h2c", [
     group("client.send", [
       it("send to /text returns its body", fn() {
         // Arrange
-        let request = mock_server.get("/text") |> client.protocols(Http2Only)
+        let request = get("/text") |> protocols(Http2Only)
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -33,11 +36,10 @@ pub fn tests() -> TestSuite {
       }),
       it("send to /json returns its body", fn() {
         // Arrange
-        let request = mock_server.get("/json") |> client.protocols(Http2Only)
+        let request = get("/json") |> protocols(Http2Only)
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -49,16 +51,15 @@ pub fn tests() -> TestSuite {
       }),
       it("send to /status/500 returns a ResponseError", fn() {
         // Arrange
-        let request =
-          mock_server.get("/status/500") |> client.protocols(Http2Only)
+        let request = get("/status/500") |> protocols(Http2Only)
 
         // Act
         let value =
           client.send(request)
-          |> result.map_error(fn(error) {
+          |> map_error(fn(error) {
             case error {
-              client.ResponseError(response) -> Ok(response.status)
-              client.RequestError(transport) -> Error(transport)
+              ResponseError(response) -> Ok(response.status)
+              RequestError(transport) -> Error(transport)
             }
           })
 
@@ -71,14 +72,13 @@ pub fn tests() -> TestSuite {
       it("send POST with a body returns 201", fn() {
         // Arrange
         let request =
-          mock_server.request(http.Post, "/post")
-          |> client.protocols(Http2Only)
-          |> client.body("{\"key\":\"value\"}")
+          mock_server.request(Post, "/post")
+          |> protocols(Http2Only)
+          |> body("{\"key\":\"value\"}")
           |> client.headers([Header("Content-Type", "application/json")])
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -94,11 +94,10 @@ pub fn tests() -> TestSuite {
       }),
       it("send decompresses a gzip body", fn() {
         // Arrange
-        let request = mock_server.get("/gzip") |> client.protocols(Http2Only)
+        let request = get("/gzip") |> protocols(Http2Only)
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -108,16 +107,16 @@ pub fn tests() -> TestSuite {
       }),
       it("send returns the response headers", fn() {
         // Arrange
-        let request = mock_server.get("/text") |> client.protocols(Http2Only)
+        let request = get("/text") |> protocols(Http2Only)
 
         // Act
         let value =
           client.send(request)
-          |> result.map(fn(response) {
-            list.find(response.headers, fn(header) {
-              string.lowercase(header.name) == "content-type"
+          |> map(fn(response) {
+            find(response.headers, fn(header) {
+              lowercase(header.name) == "content-type"
             })
-            |> result.map(fn(header) { header.value })
+            |> map(fn(header) { header.value })
           })
 
         // Assert
@@ -128,20 +127,19 @@ pub fn tests() -> TestSuite {
       }),
       it("three concurrent sends all return the body", fn() {
         // Arrange
-        let results = process.new_subject()
+        let results = new_subject()
 
         // Act
-        list.each([1, 2, 3], fn(_) {
-          process.spawn_unlinked(fn() {
-            let request =
-              mock_server.get("/text") |> client.protocols(Http2Only)
+        each([1, 2, 3], fn(_) {
+          spawn_unlinked(fn() {
+            let request = get("/text") |> protocols(Http2Only)
             process.send(
               results,
-              client.send(request) |> result.map(fn(r) { #(r.status, r.body) }),
+              client.send(request) |> map(fn(r) { #(r.status, r.body) }),
             )
           })
         })
-        let value = mailbox.take(results, 3, 10_000)
+        let value = take(results, 3, 10_000)
 
         // Assert
         value
@@ -155,13 +153,11 @@ pub fn tests() -> TestSuite {
       }),
       it("HTTP/1.1 still works after an h2c request", fn() {
         // Arrange
-        let assert Ok(_h2c) =
-          client.send(mock_server.get("/text") |> client.protocols(Http2Only))
-        let request = mock_server.get("/text")
+        let assert Ok(_h2c) = client.send(get("/text") |> protocols(Http2Only))
+        let request = get("/text")
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -173,17 +169,14 @@ pub fn tests() -> TestSuite {
     group("client.stream_yielder", [
       it("stream_yielder gets every chunk of /stream/fast", fn() {
         // Arrange
-        let request =
-          mock_server.get("/stream/fast") |> client.protocols(Http2Only)
+        let request = get("/stream/fast") |> protocols(Http2Only)
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -198,17 +191,14 @@ pub fn tests() -> TestSuite {
       }),
       it("stream_yielder decompresses gzip chunks", fn() {
         // Arrange
-        let request =
-          mock_server.get("/stream/gzip") |> client.protocols(Http2Only)
+        let request = get("/stream/gzip") |> protocols(Http2Only)
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -218,17 +208,14 @@ pub fn tests() -> TestSuite {
       }),
       it("Http1Only stream_yielder gets every chunk", fn() {
         // Arrange
-        let request =
-          mock_server.get("/stream/fast") |> client.protocols(Http1Only)
+        let request = get("/stream/fast") |> protocols(Http1Only)
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -243,11 +230,10 @@ pub fn tests() -> TestSuite {
       }),
       it("Http1Only send returns the body", fn() {
         // Arrange
-        let request = mock_server.get("/text") |> client.protocols(Http1Only)
+        let request = get("/text") |> protocols(Http1Only)
 
         // Act
-        let value =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+        let value = client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         value
@@ -259,19 +245,19 @@ pub fn tests() -> TestSuite {
     group("client.start_stream", [
       it("start_stream delivers every chunk", fn() {
         // Arrange
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/stream/fast")
-          |> client.protocols(Http2Only)
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
-        let assert Ok(_handle) = client.start_stream(request)
+          get("/stream/fast")
+          |> protocols(Http2Only)
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
+        let assert Ok(_handle) = start_stream(request)
 
         // Act
-        let end = process.receive(ended, 10_000)
-        let value = #(end, mailbox.drain_bits(chunks))
+        let end = receive(ended, 10_000)
+        let value = #(end, drain_bits(chunks))
 
         // Assert
         value
@@ -286,25 +272,23 @@ pub fn tests() -> TestSuite {
       }),
       it("start_stream passes the headers to on_stream_start", fn() {
         // Arrange
-        let started = process.new_subject()
+        let started = new_subject()
         let request =
-          mock_server.get("/stream/fast")
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(headers) {
-            process.send(started, headers)
-          })
+          get("/stream/fast")
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(headers) { process.send(started, headers) })
 
         // Act
-        let assert Ok(handle) = client.start_stream(request)
+        let assert Ok(handle) = start_stream(request)
         let value =
-          process.receive(started, 10_000)
-          |> result.try(fn(headers) {
-            list.find(headers, fn(header) {
-              string.lowercase(header.name) == "content-type"
+          receive(started, 10_000)
+          |> try(fn(headers) {
+            find(headers, fn(header) {
+              lowercase(header.name) == "content-type"
             })
           })
-          |> result.map(fn(header) { header.value })
-        client.cancel_stream_handle(handle)
+          |> map(fn(header) { header.value })
+        cancel_stream_handle(handle)
 
         // Assert
         value

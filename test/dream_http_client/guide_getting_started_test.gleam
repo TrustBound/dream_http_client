@@ -4,19 +4,22 @@
 //// shows. The output that the guide shows in a `text` block is a file in
 //// `test/outputs/`, and the tests compare it with the real output.
 
-import dream_http_client/client
+import dream_http_client/client.{
+  ConnectFailed, RequestError, Unexpected, auto_redirect, host, new, path,
+  scheme, send,
+}
 import dream_mock_server/config.{Exact, MockRoute}
-import dream_mock_server/server
+import dream_mock_server/server.{start_with_config, stop}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/mock_server
-import fixtures/output
-import fixtures/output_file
-import gleam/http
+import fixtures/mock_server.{get}
+import fixtures/output.{capture}
+import fixtures/output_file.{read}
+import gleam/http.{Http}
 import gleam/option.{None}
 import gleam/result
-import gleam/string
+import gleam/string.{inspect}
 import snippets/guide_getting_started_api_client.{
   type ApiError, type Greeting, BadStatus, Unreachable, describe_api_error,
   fetch_greeting, local_api,
@@ -28,12 +31,12 @@ pub fn tests() -> TestSuite {
   describe("getting started guide", [
     it("step 1: main prints the status and the body", fn() {
       // Act
-      let printed = output.capture(guide_getting_started_first_request.main)
+      let printed = capture(guide_getting_started_first_request.main)
 
       // Assert
       printed
       |> should
-      |> be_equal(#(Nil, output_file.read("guide_getting_started_step_1")))
+      |> be_equal(#(Nil, read("guide_getting_started_step_1")))
       |> or_fail_with("main should print the answer of /text")
     }),
     it("step 2: fetch_greeting decodes the greeting", fn() {
@@ -41,9 +44,9 @@ pub fn tests() -> TestSuite {
       let greeting = fetch_greeting(local_api())
 
       // Assert
-      output_file.lines([string.inspect(greeting)])
+      output_file.lines([inspect(greeting)])
       |> should
-      |> be_equal(output_file.read("guide_getting_started_step_2"))
+      |> be_equal(read("guide_getting_started_step_2"))
       |> or_fail_with("fetch_greeting should decode /json")
     }),
     it("step 3: fetch_greeting returns each case of ApiError", fn() {
@@ -54,27 +57,25 @@ pub fn tests() -> TestSuite {
       // Act
       let lines = [
         "the API answers its greeting       -> "
-          <> string.inspect(fetch_greeting(local_api())),
+          <> inspect(fetch_greeting(local_api())),
         "nothing listens on the port        -> "
-          <> string.inspect(fetch_greeting(local_api() |> client.port(1))),
+          <> inspect(fetch_greeting(local_api() |> client.port(1))),
         "the API answers 503                -> "
-          <> string.inspect(greeting_from_routes(19_950, down)),
+          <> inspect(greeting_from_routes(19_950, down)),
         "the API answers <html></html>      -> "
-          <> string.inspect(greeting_from_routes(19_951, html)),
+          <> inspect(greeting_from_routes(19_951, html)),
       ]
 
       // Assert
       output_file.lines(lines)
       |> should
-      |> be_equal(output_file.read("guide_getting_started_step_3"))
+      |> be_equal(read("guide_getting_started_step_3"))
       |> or_fail_with("Each failure is its own case of ApiError")
     }),
     it("step 3: describe_api_error describes an unreachable API", fn() {
       // Act
       let message =
-        describe_api_error(
-          Unreachable(client.ConnectFailed("Connection refused")),
-        )
+        describe_api_error(Unreachable(ConnectFailed("Connection refused")))
 
       // Assert
       message
@@ -94,7 +95,7 @@ pub fn tests() -> TestSuite {
     }),
     it("step 4: main prints the greeting", fn() {
       // Act
-      let printed = output.capture(guide_getting_started_main.main)
+      let printed = capture(guide_getting_started_main.main)
 
       // Assert
       printed
@@ -105,72 +106,61 @@ pub fn tests() -> TestSuite {
     it("pitfall: HTTPS to a plain HTTP server fails with closed", fn() {
       // Arrange
       let request =
-        client.new()
-        |> client.host("localhost")
+        new()
+        |> host("localhost")
         |> client.port(mock_server.port())
-        |> client.path("/text")
+        |> path("/text")
 
       // Act
-      let result =
-        client.send(request) |> result.map(fn(response) { response.status })
+      let result = send(request) |> result.map(fn(response) { response.status })
 
       // Assert
       result
       |> should
-      |> be_equal(Error(client.RequestError(client.ConnectFailed("closed"))))
+      |> be_equal(Error(RequestError(ConnectFailed("closed"))))
       |> or_fail_with("The default scheme is HTTPS")
     }),
     it("pitfall: a URL in host fails the DNS lookup", fn() {
       // Arrange
       let request =
-        client.new()
-        |> client.host("http://localhost:9876")
-        |> client.path("/text")
+        new()
+        |> host("http://localhost:9876")
+        |> path("/text")
 
       // Act
-      let result =
-        client.send(request) |> result.map(fn(response) { response.status })
+      let result = send(request) |> result.map(fn(response) { response.status })
 
       // Assert
       result
       |> should
       |> be_equal(
-        Error(
-          client.RequestError(client.ConnectFailed(
-            "DNS resolution failed (NXDOMAIN)",
-          )),
-        ),
+        Error(RequestError(ConnectFailed("DNS resolution failed (NXDOMAIN)"))),
       )
       |> or_fail_with("host takes only a host name")
     }),
     it("pitfall: without a port, plain HTTP goes to port 80", fn() {
       // Arrange
       let request =
-        client.new()
-        |> client.scheme(http.Http)
-        |> client.host("localhost")
-        |> client.path("/text")
+        new()
+        |> scheme(Http)
+        |> host("localhost")
+        |> path("/text")
 
       // Act
-      let result =
-        client.send(request) |> result.map(fn(response) { response.status })
+      let result = send(request) |> result.map(fn(response) { response.status })
 
       // Assert
       result
       |> should
-      |> be_equal(
-        Error(client.RequestError(client.ConnectFailed("Connection refused"))),
-      )
+      |> be_equal(Error(RequestError(ConnectFailed("Connection refused"))))
       |> or_fail_with("Nothing listens on port 80")
     }),
     it("pitfall: a 3xx with redirects turned off is Ok", fn() {
       // Arrange
-      let request =
-        mock_server.get("/redirect/302") |> client.auto_redirect(False)
+      let request = get("/redirect/302") |> auto_redirect(False)
 
       // Act
-      let result =
-        client.send(request) |> result.map(fn(response) { response.status })
+      let result = send(request) |> result.map(fn(response) { response.status })
 
       // Assert
       result
@@ -187,13 +177,12 @@ fn greeting_from_routes(
   port: Int,
   routes: List(config.MockRoute),
 ) -> Result(Greeting, ApiError) {
-  case server.start_with_config(port, routes) {
+  case start_with_config(port, routes) {
     Ok(mock) -> {
       let greeting = fetch_greeting(local_api() |> client.port(port))
-      server.stop(mock)
+      stop(mock)
       greeting
     }
-    Error(error) ->
-      Error(Unreachable(error: client.Unexpected(raw: string.inspect(error))))
+    Error(error) -> Error(Unreachable(error: Unexpected(raw: inspect(error))))
   }
 }

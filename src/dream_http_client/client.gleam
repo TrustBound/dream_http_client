@@ -7,22 +7,24 @@
 ////
 //// ## Quick Example — blocking request
 ////
-//// ### Call an API with a token <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_call_api.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+//// ### Call an API with a token <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_call_api.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ////
 //// ```gleam
-//// import dream_http_client/client.{add_header, host, path, port, scheme, send}
-//// import gleam/http
-//// import gleam/result
+//// import dream_http_client/client.{
+////   type SendError, add_header, host, new, path, port, scheme, send,
+//// }
+//// import gleam/http.{Http}
+//// import gleam/result.{map}
 ////
-//// pub fn call_api(token: String) -> Result(BitArray, client.SendError) {
-////   client.new()
-////   |> scheme(http.Http)
+//// pub fn call_api(token: String) -> Result(BitArray, SendError) {
+////   new()
+////   |> scheme(Http)
 ////   |> host("localhost")
 ////   |> port(9876)
 ////   |> path("/text")
 ////   |> add_header("Authorization", "Bearer " <> token)
 ////   |> send()
-////   |> result.map(fn(response) { response.body })
+////   |> map(fn(response) { response.body })
 //// }
 //// ```
 ////
@@ -54,31 +56,31 @@
 //// nearest)` and is not sent. The error names the nearest recordings and
 //// the parts that differ.
 ////
-//// ### Record a call <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_record_call.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+//// ### Record a call <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_record_call.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ////
 //// ```gleam
 //// import dream_http_client/client.{host, path, port, recorder, scheme, send}
-//// import dream_http_client/recorder.{directory, mode, start}
-//// import gleam/http
-//// import gleam/result
-//// import gleam/string
+//// import dream_http_client/recorder.{Record, directory, mode, start}
+//// import gleam/http.{Http}
+//// import gleam/result.{map, map_error, try}
+//// import gleam/string.{inspect}
 ////
 //// pub fn record_call(mocks_directory: String) -> Result(BitArray, String) {
-////   use rec <- result.try(
+////   use rec <- try(
 ////     recorder.new()
 ////     |> directory(mocks_directory)
-////     |> mode(recorder.Record)
+////     |> mode(Record)
 ////     |> start(),
 ////   )
 ////   client.new()
-////   |> scheme(http.Http)
+////   |> scheme(Http)
 ////   |> host("localhost")
 ////   |> port(9876)
 ////   |> path("/text")
 ////   |> recorder(rec)
 ////   |> send()
-////   |> result.map(fn(response) { response.body })
-////   |> result.map_error(string.inspect)
+////   |> map(fn(response) { response.body })
+////   |> map_error(inspect)
 //// }
 //// ```
 ////
@@ -87,13 +89,13 @@
 //// `ClientRequest` is opaque to keep the public API stable; use the `get_*`
 //// functions for logging/testing.
 ////
-//// ### Read the target of a request <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_describe_target.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+//// ### Read the target of a request <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_describe_target.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ////
 //// ```gleam
-//// import dream_http_client/client.{get_host, get_path, host, path}
+//// import dream_http_client/client.{get_host, get_path, host, new, path}
 ////
 //// pub fn describe_target() -> String {
-////   let request = client.new() |> host("api.example.com") |> path("/users/123")
+////   let request = new() |> host("api.example.com") |> path("/users/123")
 ////   "Calling: " <> get_host(request) <> get_path(request)
 //// }
 //// ```
@@ -104,7 +106,10 @@ import dream_http_client/internal.{
   fetch_start_headers, grant_next, log_warning, start_gun_stream,
 }
 import dream_http_client/recorder
-import dream_http_client/recording
+import dream_http_client/recording.{
+  type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
+  Recording, StreamingResponse,
+}
 import gleam/bit_array.{byte_size, concat}
 import gleam/bytes_tree.{type BytesTree, from_bit_array}
 import gleam/dynamic/decode.{type Dynamic}
@@ -139,13 +144,13 @@ import gleam/yielder.{type Step, type Yielder, Next, single, unfold}
 /// Headers are constructed automatically by builder functions like `add_header()`,
 /// but you'll work with this type when inspecting headers:
 ///
-/// ### Read the first header <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_first_header.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the first header <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_first_header.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{Header}
+/// import dream_http_client/client.{type ClientRequest, Header, get_headers}
 ///
-/// pub fn first_header(request: client.ClientRequest) -> String {
-///   case client.get_headers(request) {
+/// pub fn first_header(request: ClientRequest) -> String {
+///   case get_headers(request) {
 ///     [Header(name, value), ..] -> name <> ": " <> value
 ///     [] -> "No headers"
 ///   }
@@ -177,18 +182,18 @@ pub type Header {
 ///
 /// ## Example
 ///
-/// ### Match on the response <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_describe_response.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Match on the response <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_describe_response.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{HttpResponse}
-/// import gleam/bit_array
-/// import gleam/int
+/// import dream_http_client/client.{type ClientRequest, HttpResponse, send}
+/// import gleam/bit_array.{byte_size}
+/// import gleam/int.{to_string}
 ///
-/// pub fn describe_response(request: client.ClientRequest) -> String {
-///   case client.send(request) {
+/// pub fn describe_response(request: ClientRequest) -> String {
+///   case send(request) {
 ///     Ok(HttpResponse(status: 200, body: body, ..)) ->
-///       "OK: " <> int.to_string(bit_array.byte_size(body)) <> " bytes"
-///     Ok(HttpResponse(status: status, ..)) -> "Status " <> int.to_string(status)
+///       "OK: " <> to_string(byte_size(body)) <> " bytes"
+///     Ok(HttpResponse(status: status, ..)) -> "Status " <> to_string(status)
 ///     Error(_) -> "Request failed"
 ///   }
 /// }
@@ -211,13 +216,13 @@ pub type HttpResponse {
 ///
 /// ## Example
 ///
-/// ### Read the body as text <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_body_text.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the body as text <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_body_text.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{type HttpResponse, body_text}
 ///
-/// pub fn text_of(response: client.HttpResponse) -> String {
-///   case client.body_text(response) {
+/// pub fn text_of(response: HttpResponse) -> String {
+///   case body_text(response) {
 ///     Ok(text) -> text
 ///     Error(Nil) -> "The body is not text"
 ///   }
@@ -255,19 +260,19 @@ pub fn body_text(response: HttpResponse) -> Result(String, Nil) {
 ///
 /// ## Example
 ///
-/// ### Explain a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_explain_transport_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Explain a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_explain_transport_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{
 ///   type TransportError, ConnectFailed, Goaway, NoError, RefusedStream,
 ///   StreamReset, TimedOut, transport_error_to_string,
 /// }
-/// import gleam/int
+/// import gleam/int.{to_string}
 ///
 /// pub fn explain(error: TransportError) -> String {
 ///   case error {
 ///     ConnectFailed(reason: reason) -> "Cannot reach server: " <> reason
-///     TimedOut(timeout_ms: ms) -> "Timed out after " <> int.to_string(ms) <> "ms"
+///     TimedOut(timeout_ms: ms) -> "Timed out after " <> to_string(ms) <> "ms"
 ///     StreamReset(code: RefusedStream, ..) -> "The server refused the request"
 ///     Goaway(code: NoError, ..) -> "The server is going away"
 ///     _ -> transport_error_to_string(error)
@@ -348,19 +353,19 @@ pub type Http2ErrorCode {
 ///
 /// ## Example
 ///
-/// ### Explain a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_explain_transport_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Explain a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_explain_transport_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{
 ///   type TransportError, ConnectFailed, Goaway, NoError, RefusedStream,
 ///   StreamReset, TimedOut, transport_error_to_string,
 /// }
-/// import gleam/int
+/// import gleam/int.{to_string}
 ///
 /// pub fn explain(error: TransportError) -> String {
 ///   case error {
 ///     ConnectFailed(reason: reason) -> "Cannot reach server: " <> reason
-///     TimedOut(timeout_ms: ms) -> "Timed out after " <> int.to_string(ms) <> "ms"
+///     TimedOut(timeout_ms: ms) -> "Timed out after " <> to_string(ms) <> "ms"
 ///     StreamReset(code: RefusedStream, ..) -> "The server refused the request"
 ///     Goaway(code: NoError, ..) -> "The server is going away"
 ///     _ -> transport_error_to_string(error)
@@ -401,18 +406,18 @@ pub type TransportError {
 ///
 /// ## Example
 ///
-/// ### Explain a stream failure <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_explain_stream_failure.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Explain a stream failure <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_explain_stream_failure.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{
 ///   type StreamFailure, ConnectFailed, HttpFailure, TransportFailure,
 ///   transport_error_to_string,
 /// }
-/// import gleam/int
+/// import gleam/int.{to_string}
 ///
 /// pub fn explain_failure(failure: StreamFailure) -> String {
 ///   case failure {
-///     HttpFailure(response: response) -> "HTTP " <> int.to_string(response.status)
+///     HttpFailure(response: response) -> "HTTP " <> to_string(response.status)
 ///     TransportFailure(error: ConnectFailed(reason: reason)) ->
 ///       "Cannot connect: " <> reason
 ///     TransportFailure(error: error) -> transport_error_to_string(error)
@@ -437,7 +442,7 @@ pub type StreamFailure {
 ///
 /// ## Example
 ///
-/// ### Describe a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_error_to_string.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Describe a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_error_to_string.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{ConnectFailed, transport_error_to_string}
@@ -497,7 +502,7 @@ pub fn transport_error_to_string(error: TransportError) -> String {
 ///
 /// ## Example
 ///
-/// ### Write a log line for a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_error_to_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Write a log line for a transport error <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_error_to_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_errors.{get_kind_name, get_message}
@@ -617,7 +622,7 @@ fn http2_error_code_name(code: Http2ErrorCode) -> String {
 ///
 /// ## Example
 ///
-/// ### Describe a stream failure <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_stream_failure_to_string.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Describe a stream failure <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_stream_failure_to_string.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{
@@ -664,19 +669,20 @@ fn body_for_display(body: BitArray) -> String {
 ///
 /// ## Example
 ///
-/// ### Handle every send error <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_send_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Handle every send error <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_send_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{
-///   ConnectFailed, RequestError, ResponseError, transport_error_to_string,
+///   type ClientRequest, ConnectFailed, RequestError, ResponseError, send,
+///   transport_error_to_string,
 /// }
-/// import gleam/int
+/// import gleam/int.{to_string}
 ///
-/// pub fn send_and_describe(request: client.ClientRequest) -> String {
-///   case client.send(request) {
-///     Ok(response) -> "Got " <> int.to_string(response.status)
+/// pub fn send_and_describe(request: ClientRequest) -> String {
+///   case send(request) {
+///     Ok(response) -> "Got " <> to_string(response.status)
 ///     Error(ResponseError(response: response)) ->
-///       "HTTP " <> int.to_string(response.status)
+///       "HTTP " <> to_string(response.status)
 ///     Error(RequestError(error: ConnectFailed(reason: reason))) ->
 ///       "Cannot connect: " <> reason
 ///     Error(RequestError(error: error)) ->
@@ -712,17 +718,19 @@ pub type SendError {
 ///
 /// ## Example
 ///
-/// ### Use HTTP/2 only <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_http2_only.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Use HTTP/2 only <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_http2_only.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{Http2Only}
-/// import gleam/http
+/// import dream_http_client/client.{
+///   type ClientRequest, Http2Only, host, new, protocols, scheme,
+/// }
+/// import gleam/http.{Http}
 ///
-/// pub fn http2_only_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.scheme(http.Http)
-///   |> client.host("internal-service.local")
-///   |> client.protocols(Http2Only)
+/// pub fn http2_only_request() -> ClientRequest {
+///   new()
+///   |> scheme(Http)
+///   |> host("internal-service.local")
+///   |> protocols(Http2Only)
 /// }
 /// ```
 pub type Protocols {
@@ -756,15 +764,17 @@ pub type Protocols {
 ///
 /// ## Example
 ///
-/// ### Show the info lines <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_log_level.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Show the info lines <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_log_level.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{LogInfo}
+/// import dream_http_client/client.{
+///   LogInfo, configure_transport, log_level, transport_config,
+/// }
 ///
 /// pub fn info_lines() -> Nil {
-///   client.transport_config()
-///   |> client.log_level(LogInfo)
-///   |> client.configure_transport()
+///   transport_config()
+///   |> log_level(LogInfo)
+///   |> configure_transport()
 /// }
 /// ```
 pub type LogLevel {
@@ -834,30 +844,30 @@ pub opaque type ClientRequest {
 ///
 /// ## Example
 ///
-/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/option.{type Option}
+/// import dream_http_client/client.{
+///   type ClientRequest, type ConnectionPool, body, get_pool,
+///   get_pool_max_connections, host, new, new_pool, path,
+/// }
+/// import gleam/option.{type Option, map}
 ///
-/// pub fn model_pool() -> client.ConnectionPool {
-///   client.new_pool(max_connections: 3)
+/// pub fn model_pool() -> ConnectionPool {
+///   new_pool(max_connections: 3)
 /// }
 ///
-/// pub fn model_request(
-///   pool: client.ConnectionPool,
-///   prompt: String,
-/// ) -> client.ClientRequest {
-///   client.new()
-///   |> client.host("api.llm.example")
-///   |> client.path("/v1/chat")
-///   |> client.body(prompt)
+/// pub fn model_request(pool: ConnectionPool, prompt: String) -> ClientRequest {
+///   new()
+///   |> host("api.llm.example")
+///   |> path("/v1/chat")
+///   |> body(prompt)
 ///   |> client.pool(pool)
 /// }
 ///
-/// pub fn pool_limit(request: client.ClientRequest) -> Option(Int) {
-///   client.get_pool(request)
-///   |> option.map(client.get_pool_max_connections)
+/// pub fn pool_limit(request: ClientRequest) -> Option(Int) {
+///   get_pool(request)
+///   |> map(get_pool_max_connections)
 /// }
 /// ```
 pub opaque type ConnectionPool {
@@ -882,30 +892,30 @@ pub opaque type ConnectionPool {
 ///
 /// ## Example
 ///
-/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/option.{type Option}
+/// import dream_http_client/client.{
+///   type ClientRequest, type ConnectionPool, body, get_pool,
+///   get_pool_max_connections, host, new, new_pool, path,
+/// }
+/// import gleam/option.{type Option, map}
 ///
-/// pub fn model_pool() -> client.ConnectionPool {
-///   client.new_pool(max_connections: 3)
+/// pub fn model_pool() -> ConnectionPool {
+///   new_pool(max_connections: 3)
 /// }
 ///
-/// pub fn model_request(
-///   pool: client.ConnectionPool,
-///   prompt: String,
-/// ) -> client.ClientRequest {
-///   client.new()
-///   |> client.host("api.llm.example")
-///   |> client.path("/v1/chat")
-///   |> client.body(prompt)
+/// pub fn model_request(pool: ConnectionPool, prompt: String) -> ClientRequest {
+///   new()
+///   |> host("api.llm.example")
+///   |> path("/v1/chat")
+///   |> body(prompt)
 ///   |> client.pool(pool)
 /// }
 ///
-/// pub fn pool_limit(request: client.ClientRequest) -> Option(Int) {
-///   client.get_pool(request)
-///   |> option.map(client.get_pool_max_connections)
+/// pub fn pool_limit(request: ClientRequest) -> Option(Int) {
+///   get_pool(request)
+///   |> map(get_pool_max_connections)
 /// }
 /// ```
 pub fn new_pool(max_connections max_connections: Int) -> ConnectionPool {
@@ -924,30 +934,30 @@ pub fn new_pool(max_connections max_connections: Int) -> ConnectionPool {
 ///
 /// ## Example
 ///
-/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/option.{type Option}
+/// import dream_http_client/client.{
+///   type ClientRequest, type ConnectionPool, body, get_pool,
+///   get_pool_max_connections, host, new, new_pool, path,
+/// }
+/// import gleam/option.{type Option, map}
 ///
-/// pub fn model_pool() -> client.ConnectionPool {
-///   client.new_pool(max_connections: 3)
+/// pub fn model_pool() -> ConnectionPool {
+///   new_pool(max_connections: 3)
 /// }
 ///
-/// pub fn model_request(
-///   pool: client.ConnectionPool,
-///   prompt: String,
-/// ) -> client.ClientRequest {
-///   client.new()
-///   |> client.host("api.llm.example")
-///   |> client.path("/v1/chat")
-///   |> client.body(prompt)
+/// pub fn model_request(pool: ConnectionPool, prompt: String) -> ClientRequest {
+///   new()
+///   |> host("api.llm.example")
+///   |> path("/v1/chat")
+///   |> body(prompt)
 ///   |> client.pool(pool)
 /// }
 ///
-/// pub fn pool_limit(request: client.ClientRequest) -> Option(Int) {
-///   client.get_pool(request)
-///   |> option.map(client.get_pool_max_connections)
+/// pub fn pool_limit(request: ClientRequest) -> Option(Int) {
+///   get_pool(request)
+///   |> map(get_pool_max_connections)
 /// }
 /// ```
 pub fn get_pool_max_connections(pool: ConnectionPool) -> Int {
@@ -971,13 +981,13 @@ pub fn get_pool_max_connections(pool: ConnectionPool) -> Int {
 ///
 /// ## Example
 ///
-/// ### Build a request <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_new.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a request <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_new.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{host, method, new, path}
+/// import dream_http_client/client.{type ClientRequest, host, method, new, path}
 /// import gleam/http.{Get}
 ///
-/// pub fn user_request() -> client.ClientRequest {
+/// pub fn user_request() -> ClientRequest {
 ///   new()
 ///   |> host("api.example.com")
 ///   |> path("/users/123")
@@ -1023,15 +1033,15 @@ pub fn new() -> ClientRequest {
 ///
 /// ## Example
 ///
-/// ### Set the method <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_method.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Set the method <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_method.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
+/// import dream_http_client/client.{type ClientRequest, method, new}
+/// import gleam/http.{Post}
 ///
-/// pub fn post_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.method(http.Post)
+/// pub fn post_request() -> ClientRequest {
+///   new()
+///   |> method(Post)
 /// }
 /// ```
 pub fn method(
@@ -1056,15 +1066,15 @@ pub fn method(
 ///
 /// ## Example
 ///
-/// ### Set the scheme <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_scheme.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Set the scheme <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_scheme.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
+/// import dream_http_client/client.{type ClientRequest, new, scheme}
+/// import gleam/http.{Http}
 ///
-/// pub fn plain_http_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.scheme(http.Http)
+/// pub fn plain_http_request() -> ClientRequest {
+///   new()
+///   |> scheme(Http)
 /// }
 /// ```
 pub fn scheme(
@@ -1089,14 +1099,14 @@ pub fn scheme(
 ///
 /// ## Example
 ///
-/// ### Set the host <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_host.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Set the host <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_host.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{type ClientRequest, host, new}
 ///
-/// pub fn api_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.host("api.example.com")
+/// pub fn api_request() -> ClientRequest {
+///   new()
+///   |> host("api.example.com")
 /// }
 /// ```
 pub fn host(
@@ -1122,15 +1132,15 @@ pub fn host(
 ///
 /// ## Example
 ///
-/// ### Set the port <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_port.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Set the port <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_port.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{type ClientRequest, host, new, port}
 ///
-/// pub fn local_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.host("localhost")
-///   |> client.port(3000)
+/// pub fn local_request() -> ClientRequest {
+///   new()
+///   |> host("localhost")
+///   |> port(3000)
 /// }
 /// ```
 pub fn port(client_request: ClientRequest, port_value: Int) -> ClientRequest {
@@ -1152,14 +1162,14 @@ pub fn port(client_request: ClientRequest, port_value: Int) -> ClientRequest {
 ///
 /// ## Example
 ///
-/// ### Set the path <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_path.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Set the path <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_path.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{type ClientRequest, new, path}
 ///
-/// pub fn user_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.path("/api/users/123")
+/// pub fn user_request() -> ClientRequest {
+///   new()
+///   |> path("/api/users/123")
 /// }
 /// ```
 pub fn path(
@@ -1184,15 +1194,15 @@ pub fn path(
 ///
 /// ## Example
 ///
-/// ### Set the query string <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_query.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Set the query string <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_query.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{type ClientRequest, new, path, query}
 ///
-/// pub fn first_page_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.path("/api/users")
-///   |> client.query("page=1&limit=10")
+/// pub fn first_page_request() -> ClientRequest {
+///   new()
+///   |> path("/api/users")
+///   |> query("page=1&limit=10")
 /// }
 /// ```
 pub fn query(
@@ -1218,14 +1228,14 @@ pub fn query(
 ///
 /// ## Example
 ///
-/// ### Set the headers <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_headers.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Set the headers <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_headers.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{Header}
+/// import dream_http_client/client.{type ClientRequest, Header, headers, new}
 ///
-/// pub fn json_api_request(token: String) -> client.ClientRequest {
-///   client.new()
-///   |> client.headers([
+/// pub fn json_api_request(token: String) -> ClientRequest {
+///   new()
+///   |> headers([
 ///     Header("Authorization", "Bearer " <> token),
 ///     Header("Content-Type", "application/json"),
 ///   ])
@@ -1255,23 +1265,23 @@ pub fn headers(
 ///
 /// ## Example
 ///
-/// ### Send a JSON body <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_body.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Send a JSON body <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_body.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
-/// import gleam/json
+/// import dream_http_client/client.{type ClientRequest, body, method, new}
+/// import gleam/http.{Post}
+/// import gleam/json.{object, string, to_string}
 ///
-/// pub fn create_user_request() -> client.ClientRequest {
+/// pub fn create_user_request() -> ClientRequest {
 ///   let json_body =
-///     json.object([
-///       #("name", json.string("Alice")),
-///       #("email", json.string("alice@example.com")),
+///     object([
+///       #("name", string("Alice")),
+///       #("email", string("alice@example.com")),
 ///     ])
 ///
-///   client.new()
-///   |> client.method(http.Post)
-///   |> client.body(json.to_string(json_body))
+///   new()
+///   |> method(Post)
+///   |> body(to_string(json_body))
 /// }
 /// ```
 pub fn body(
@@ -1298,19 +1308,21 @@ pub fn body(
 ///
 /// ## Example
 ///
-/// ### Upload a file <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_body_bits.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Upload a file <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_body_bits.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
+/// import dream_http_client/client.{
+///   type ClientRequest, add_header, body_bits, host, method, new, path,
+/// }
+/// import gleam/http.{Put}
 ///
-/// pub fn upload_request(file: BitArray) -> client.ClientRequest {
-///   client.new()
-///   |> client.method(http.Put)
-///   |> client.host("files.example.com")
-///   |> client.path("/reports/2026.pdf")
-///   |> client.add_header("Content-Type", "application/pdf")
-///   |> client.body_bits(file)
+/// pub fn upload_request(file: BitArray) -> ClientRequest {
+///   new()
+///   |> method(Put)
+///   |> host("files.example.com")
+///   |> path("/reports/2026.pdf")
+///   |> add_header("Content-Type", "application/pdf")
+///   |> body_bits(file)
 /// }
 /// ```
 pub fn body_bits(
@@ -1336,20 +1348,20 @@ pub fn body_bits(
 ///
 /// ## Example
 ///
-/// ### Attach a recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_recorder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Attach a recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_recorder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{host, recorder}
-/// import dream_http_client/recorder.{directory, mode, start}
-/// import gleam/result
+/// import dream_http_client/client.{type ClientRequest, host, recorder}
+/// import dream_http_client/recorder.{Record, directory, mode, start}
+/// import gleam/result.{map}
 ///
 /// pub fn recorded_request(
 ///   mocks_directory: String,
-/// ) -> Result(client.ClientRequest, String) {
-///   use rec <- result.map(
+/// ) -> Result(ClientRequest, String) {
+///   use rec <- map(
 ///     recorder.new()
 ///     |> directory(mocks_directory)
-///     |> mode(recorder.Record)
+///     |> mode(Record)
 ///     |> start(),
 ///   )
 ///   client.new() |> host("api.example.com") |> recorder(rec)
@@ -1373,13 +1385,13 @@ pub fn recorder(
 ///
 /// ## Example
 ///
-/// ### Set a timeout <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_timeout.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Set a timeout <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_timeout.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{host, timeout}
+/// import dream_http_client/client.{type ClientRequest, host, new, timeout}
 ///
-/// pub fn slow_request() -> client.ClientRequest {
-///   client.new()
+/// pub fn slow_request() -> ClientRequest {
+///   new()
 ///   |> host("slow-api.example.com")
 ///   |> timeout(60_000)
 /// }
@@ -1404,22 +1416,24 @@ pub fn timeout(
 ///
 /// ## Example
 ///
-/// ### Set a connect timeout <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_connect_timeout.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Set a connect timeout <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_connect_timeout.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
-/// import gleam/result
+/// import dream_http_client/client.{
+///   type SendError, connect_timeout, host, new, path, port, scheme, send,
+/// }
+/// import gleam/http.{Http}
+/// import gleam/result.{map}
 ///
-/// pub fn fetch_with_connect_timeout() -> Result(BitArray, client.SendError) {
-///   client.new()
-///   |> client.scheme(http.Http)
-///   |> client.host("localhost")
-///   |> client.port(9876)
-///   |> client.path("/text")
-///   |> client.connect_timeout(5000)
-///   |> client.send()
-///   |> result.map(fn(response) { response.body })
+/// pub fn fetch_with_connect_timeout() -> Result(BitArray, SendError) {
+///   new()
+///   |> scheme(Http)
+///   |> host("localhost")
+///   |> port(9876)
+///   |> path("/text")
+///   |> connect_timeout(5000)
+///   |> send()
+///   |> map(fn(response) { response.body })
 /// }
 /// ```
 pub fn connect_timeout(
@@ -1443,23 +1457,25 @@ pub fn connect_timeout(
 ///
 /// ## Example
 ///
-/// ### Inspect a redirect <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_auto_redirect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Inspect a redirect <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_auto_redirect.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
-/// import gleam/result
+/// import dream_http_client/client.{
+///   type SendError, auto_redirect, host, new, path, port, scheme, send,
+/// }
+/// import gleam/http.{Http}
+/// import gleam/result.{map}
 ///
-/// pub fn redirect_status() -> Result(Int, client.SendError) {
+/// pub fn redirect_status() -> Result(Int, SendError) {
 ///   // Disable auto-redirect to inspect the 3xx response
-///   client.new()
-///   |> client.scheme(http.Http)
-///   |> client.host("localhost")
-///   |> client.port(9876)
-///   |> client.path("/redirect/301")
-///   |> client.auto_redirect(False)
-///   |> client.send()
-///   |> result.map(fn(response) { response.status })
+///   new()
+///   |> scheme(Http)
+///   |> host("localhost")
+///   |> port(9876)
+///   |> path("/redirect/301")
+///   |> auto_redirect(False)
+///   |> send()
+///   |> map(fn(response) { response.status })
 /// }
 /// ```
 pub fn auto_redirect(
@@ -1477,17 +1493,19 @@ pub fn auto_redirect(
 ///
 /// For HTTP/2 over cleartext (h2c), use `Http2Only` with `scheme(http.Http)`:
 ///
-/// ### Use HTTP/2 only <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_http2_only.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Use HTTP/2 only <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_http2_only.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{Http2Only}
-/// import gleam/http
+/// import dream_http_client/client.{
+///   type ClientRequest, Http2Only, host, new, protocols, scheme,
+/// }
+/// import gleam/http.{Http}
 ///
-/// pub fn http2_only_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.scheme(http.Http)
-///   |> client.host("internal-service.local")
-///   |> client.protocols(Http2Only)
+/// pub fn http2_only_request() -> ClientRequest {
+///   new()
+///   |> scheme(Http)
+///   |> host("internal-service.local")
+///   |> protocols(Http2Only)
 /// }
 /// ```
 pub fn protocols(
@@ -1513,27 +1531,31 @@ pub fn protocols(
 ///
 /// ## Example
 ///
-/// ### Read the request settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_request_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the request settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_request_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type ClientRequest, auto_redirect, certificate_authority_file, connect_timeout,
+///   get_auto_redirect, get_certificate_authority_file, get_connect_timeout, host,
+///   new,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn internal_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.host("internal.example.com")
-///   |> client.certificate_authority_file("certs/internal-ca.pem")
-///   |> client.connect_timeout(2000)
-///   |> client.auto_redirect(False)
+/// pub fn internal_request() -> ClientRequest {
+///   new()
+///   |> host("internal.example.com")
+///   |> certificate_authority_file("certs/internal-ca.pem")
+///   |> connect_timeout(2000)
+///   |> auto_redirect(False)
 /// }
 ///
 /// pub fn request_settings(
-///   request: client.ClientRequest,
+///   request: ClientRequest,
 /// ) -> #(Option(String), Option(Int), Option(Bool)) {
 ///   #(
-///     client.get_certificate_authority_file(request),
-///     client.get_connect_timeout(request),
-///     client.get_auto_redirect(request),
+///     get_certificate_authority_file(request),
+///     get_connect_timeout(request),
+///     get_auto_redirect(request),
 ///   )
 /// }
 /// ```
@@ -1570,30 +1592,30 @@ pub fn certificate_authority_file(
 ///
 /// ## Example
 ///
-/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/option.{type Option}
+/// import dream_http_client/client.{
+///   type ClientRequest, type ConnectionPool, body, get_pool,
+///   get_pool_max_connections, host, new, new_pool, path,
+/// }
+/// import gleam/option.{type Option, map}
 ///
-/// pub fn model_pool() -> client.ConnectionPool {
-///   client.new_pool(max_connections: 3)
+/// pub fn model_pool() -> ConnectionPool {
+///   new_pool(max_connections: 3)
 /// }
 ///
-/// pub fn model_request(
-///   pool: client.ConnectionPool,
-///   prompt: String,
-/// ) -> client.ClientRequest {
-///   client.new()
-///   |> client.host("api.llm.example")
-///   |> client.path("/v1/chat")
-///   |> client.body(prompt)
+/// pub fn model_request(pool: ConnectionPool, prompt: String) -> ClientRequest {
+///   new()
+///   |> host("api.llm.example")
+///   |> path("/v1/chat")
+///   |> body(prompt)
 ///   |> client.pool(pool)
 /// }
 ///
-/// pub fn pool_limit(request: client.ClientRequest) -> Option(Int) {
-///   client.get_pool(request)
-///   |> option.map(client.get_pool_max_connections)
+/// pub fn pool_limit(request: ClientRequest) -> Option(Int) {
+///   get_pool(request)
+///   |> map(get_pool_max_connections)
 /// }
 /// ```
 pub fn pool(
@@ -1621,16 +1643,18 @@ pub fn pool(
 ///
 /// ## Example
 ///
-/// ### Configure the pool <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Configure the pool <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_config.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   configure_transport, idle_timeout, max_connections, transport_config,
+/// }
 ///
 /// pub fn configure_pool() -> Nil {
-///   client.transport_config()
-///   |> client.max_connections(200)
-///   |> client.idle_timeout(120_000)
-///   |> client.configure_transport()
+///   transport_config()
+///   |> max_connections(200)
+///   |> idle_timeout(120_000)
+///   |> configure_transport()
 /// }
 /// ```
 pub opaque type TransportConfig {
@@ -1674,25 +1698,31 @@ pub opaque type TransportConfig {
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn transport_config() -> TransportConfig {
@@ -1733,15 +1763,17 @@ pub fn transport_config() -> TransportConfig {
 ///
 /// ## Example
 ///
-/// ### Allow more connections <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_max_connections.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Allow more connections <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_max_connections.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   configure_transport, max_connections, transport_config,
+/// }
 ///
 /// pub fn allow_more_connections() -> Nil {
-///   client.transport_config()
-///   |> client.max_connections(200)
-///   |> client.configure_transport()
+///   transport_config()
+///   |> max_connections(200)
+///   |> configure_transport()
 /// }
 /// ```
 pub fn max_connections(config: TransportConfig, count: Int) -> TransportConfig {
@@ -1765,15 +1797,17 @@ pub fn max_connections(config: TransportConfig, count: Int) -> TransportConfig {
 ///
 /// ## Example
 ///
-/// ### Keep idle connections longer <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_idle_timeout.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Keep idle connections longer <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_idle_timeout.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   configure_transport, idle_timeout, transport_config,
+/// }
 ///
 /// pub fn keep_idle_connections() -> Nil {
-///   client.transport_config()
-///   |> client.idle_timeout(120_000)
-///   |> client.configure_transport()
+///   transport_config()
+///   |> idle_timeout(120_000)
+///   |> configure_transport()
 /// }
 /// ```
 pub fn idle_timeout(config: TransportConfig, ms: Int) -> TransportConfig {
@@ -1792,25 +1826,31 @@ pub fn idle_timeout(config: TransportConfig, ms: Int) -> TransportConfig {
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn default_connect_timeout(
@@ -1829,25 +1869,31 @@ pub fn default_connect_timeout(
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn domain_lookup_timeout(
@@ -1866,25 +1912,31 @@ pub fn domain_lookup_timeout(
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn tls_handshake_timeout(
@@ -1906,25 +1958,31 @@ pub fn tls_handshake_timeout(
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn keepalive(config: TransportConfig, ms: Int) -> TransportConfig {
@@ -1943,25 +2001,31 @@ pub fn keepalive(config: TransportConfig, ms: Int) -> TransportConfig {
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn keepalive_tolerance(
@@ -1986,25 +2050,31 @@ pub fn keepalive_tolerance(
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn max_concurrent_streams(
@@ -2023,25 +2093,31 @@ pub fn max_concurrent_streams(
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn initial_connection_window_size(
@@ -2060,25 +2136,31 @@ pub fn initial_connection_window_size(
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn initial_stream_window_size(
@@ -2100,25 +2182,31 @@ pub fn initial_stream_window_size(
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn closing_timeout(config: TransportConfig, ms: Int) -> TransportConfig {
@@ -2140,15 +2228,17 @@ pub fn closing_timeout(config: TransportConfig, ms: Int) -> TransportConfig {
 ///
 /// ## Example
 ///
-/// ### Show the info lines <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_log_level.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Show the info lines <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_log_level.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{LogInfo}
+/// import dream_http_client/client.{
+///   LogInfo, configure_transport, log_level, transport_config,
+/// }
 ///
 /// pub fn info_lines() -> Nil {
-///   client.transport_config()
-///   |> client.log_level(LogInfo)
-///   |> client.configure_transport()
+///   transport_config()
+///   |> log_level(LogInfo)
+///   |> configure_transport()
 /// }
 /// ```
 pub fn log_level(config: TransportConfig, level: LogLevel) -> TransportConfig {
@@ -2159,30 +2249,37 @@ pub fn log_level(config: TransportConfig, level: LogLevel) -> TransportConfig {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_max_connections(config: TransportConfig) -> Int {
@@ -2193,30 +2290,37 @@ pub fn get_max_connections(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_idle_timeout(config: TransportConfig) -> Int {
@@ -2227,30 +2331,37 @@ pub fn get_idle_timeout(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_default_connect_timeout(config: TransportConfig) -> Int {
@@ -2261,30 +2372,37 @@ pub fn get_default_connect_timeout(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_domain_lookup_timeout(config: TransportConfig) -> Int {
@@ -2295,30 +2413,37 @@ pub fn get_domain_lookup_timeout(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_tls_handshake_timeout(config: TransportConfig) -> Int {
@@ -2329,30 +2454,37 @@ pub fn get_tls_handshake_timeout(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_keepalive(config: TransportConfig) -> Int {
@@ -2363,30 +2495,37 @@ pub fn get_keepalive(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_keepalive_tolerance(config: TransportConfig) -> Int {
@@ -2397,30 +2536,37 @@ pub fn get_keepalive_tolerance(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_max_concurrent_streams(config: TransportConfig) -> Int {
@@ -2431,30 +2577,37 @@ pub fn get_max_concurrent_streams(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_initial_connection_window_size(config: TransportConfig) -> Int {
@@ -2465,30 +2618,37 @@ pub fn get_initial_connection_window_size(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_initial_stream_window_size(config: TransportConfig) -> Int {
@@ -2499,30 +2659,37 @@ pub fn get_initial_stream_window_size(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_closing_timeout(config: TransportConfig) -> Int {
@@ -2538,25 +2705,31 @@ pub fn get_closing_timeout(config: TransportConfig) -> Int {
 ///
 /// ## Example
 ///
-/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Tune the transport <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_tuning.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, closing_timeout, default_certificate_authority_file,
+///   default_connect_timeout, domain_lookup_timeout, idle_timeout,
+///   initial_connection_window_size, initial_stream_window_size, keepalive,
+///   keepalive_tolerance, max_concurrent_streams, max_connections,
+///   tls_handshake_timeout, transport_config,
+/// }
 ///
-/// pub fn tuned_transport() -> client.TransportConfig {
-///   client.transport_config()
-///   |> client.max_connections(100)
-///   |> client.idle_timeout(30_000)
-///   |> client.default_connect_timeout(5000)
-///   |> client.domain_lookup_timeout(2000)
-///   |> client.tls_handshake_timeout(5000)
-///   |> client.keepalive(10_000)
-///   |> client.keepalive_tolerance(3)
-///   |> client.max_concurrent_streams(200)
-///   |> client.initial_connection_window_size(1_048_576)
-///   |> client.initial_stream_window_size(262_144)
-///   |> client.closing_timeout(5000)
-///   |> client.default_certificate_authority_file("certs/ca.pem")
+/// pub fn tuned_transport() -> TransportConfig {
+///   transport_config()
+///   |> max_connections(100)
+///   |> idle_timeout(30_000)
+///   |> default_connect_timeout(5000)
+///   |> domain_lookup_timeout(2000)
+///   |> tls_handshake_timeout(5000)
+///   |> keepalive(10_000)
+///   |> keepalive_tolerance(3)
+///   |> max_concurrent_streams(200)
+///   |> initial_connection_window_size(1_048_576)
+///   |> initial_stream_window_size(262_144)
+///   |> closing_timeout(5000)
+///   |> default_certificate_authority_file("certs/ca.pem")
 /// }
 /// ```
 pub fn default_certificate_authority_file(
@@ -2575,30 +2748,37 @@ pub fn default_certificate_authority_file(
 ///
 /// ## Example
 ///
-/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the transport settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_transport_getters.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type TransportConfig, get_closing_timeout,
+///   get_default_certificate_authority_file, get_default_connect_timeout,
+///   get_domain_lookup_timeout, get_idle_timeout,
+///   get_initial_connection_window_size, get_initial_stream_window_size,
+///   get_keepalive, get_keepalive_tolerance, get_max_concurrent_streams,
+///   get_max_connections, get_tls_handshake_timeout,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn pool_settings(config: client.TransportConfig) -> List(Int) {
+/// pub fn pool_settings(config: TransportConfig) -> List(Int) {
 ///   [
-///     client.get_max_connections(config),
-///     client.get_idle_timeout(config),
-///     client.get_default_connect_timeout(config),
-///     client.get_domain_lookup_timeout(config),
-///     client.get_tls_handshake_timeout(config),
-///     client.get_keepalive(config),
-///     client.get_keepalive_tolerance(config),
-///     client.get_max_concurrent_streams(config),
-///     client.get_initial_connection_window_size(config),
-///     client.get_initial_stream_window_size(config),
-///     client.get_closing_timeout(config),
+///     get_max_connections(config),
+///     get_idle_timeout(config),
+///     get_default_connect_timeout(config),
+///     get_domain_lookup_timeout(config),
+///     get_tls_handshake_timeout(config),
+///     get_keepalive(config),
+///     get_keepalive_tolerance(config),
+///     get_max_concurrent_streams(config),
+///     get_initial_connection_window_size(config),
+///     get_initial_stream_window_size(config),
+///     get_closing_timeout(config),
 ///   ]
 /// }
 ///
-/// pub fn trusted_file(config: client.TransportConfig) -> Option(String) {
-///   client.get_default_certificate_authority_file(config)
+/// pub fn trusted_file(config: TransportConfig) -> Option(String) {
+///   get_default_certificate_authority_file(config)
 /// }
 /// ```
 pub fn get_default_certificate_authority_file(
@@ -2615,14 +2795,14 @@ pub fn get_default_certificate_authority_file(
 ///
 /// ## Example
 ///
-/// ### Read the log level <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_log_level.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the log level <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_log_level.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{type LogLevel, get_log_level, transport_config}
 ///
-/// pub fn default_log_level() -> client.LogLevel {
-///   client.transport_config()
-///   |> client.get_log_level()
+/// pub fn default_log_level() -> LogLevel {
+///   transport_config()
+///   |> get_log_level()
 /// }
 /// ```
 pub fn get_log_level(config: TransportConfig) -> LogLevel {
@@ -2637,15 +2817,17 @@ pub fn get_log_level(config: TransportConfig) -> LogLevel {
 ///
 /// ## Example
 ///
-/// ### Allow more connections <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_max_connections.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Allow more connections <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_max_connections.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   configure_transport, max_connections, transport_config,
+/// }
 ///
 /// pub fn allow_more_connections() -> Nil {
-///   client.transport_config()
-///   |> client.max_connections(200)
-///   |> client.configure_transport()
+///   transport_config()
+///   |> max_connections(200)
+///   |> configure_transport()
 /// }
 /// ```
 pub fn configure_transport(config: TransportConfig) -> Nil {
@@ -2667,26 +2849,27 @@ fn configure_transport_ffi(config: TransportConfig) -> Nil
 ///
 /// ## Example
 ///
-/// ### Count the response headers <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_on_stream_start.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Count the response headers <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_on_stream_start.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/erlang/process.{type Subject}
-/// import gleam/http
-/// import gleam/list
+/// import dream_http_client/client.{
+///   type StreamHandle, host, new, on_stream_start, path, port, scheme,
+///   start_stream,
+/// }
+/// import gleam/erlang/process.{type Subject, send}
+/// import gleam/http.{Http}
+/// import gleam/list.{length}
 ///
 /// pub fn report_header_count(
 ///   reply_to: Subject(Int),
-/// ) -> Result(client.StreamHandle, String) {
-///   client.new()
-///   |> client.scheme(http.Http)
-///   |> client.host("localhost")
-///   |> client.port(9876)
-///   |> client.path("/stream/fast")
-///   |> client.on_stream_start(fn(headers) {
-///     process.send(reply_to, list.length(headers))
-///   })
-///   |> client.start_stream()
+/// ) -> Result(StreamHandle, String) {
+///   new()
+///   |> scheme(Http)
+///   |> host("localhost")
+///   |> port(9876)
+///   |> path("/stream/fast")
+///   |> on_stream_start(fn(headers) { send(reply_to, length(headers)) })
+///   |> start_stream()
 /// }
 /// ```
 pub fn on_stream_start(
@@ -2713,28 +2896,31 @@ pub fn on_stream_start(
 ///
 /// ## Example
 ///
-/// ### Forward each chunk <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_on_stream_chunk.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Forward each chunk <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_on_stream_chunk.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/bit_array
-/// import gleam/erlang/process.{type Subject}
-/// import gleam/http
-/// import gleam/result
+/// import dream_http_client/client.{
+///   type StreamHandle, host, new, on_stream_chunk, path, port, scheme,
+///   start_stream,
+/// }
+/// import gleam/bit_array.{to_string}
+/// import gleam/erlang/process.{type Subject, send}
+/// import gleam/http.{Http}
+/// import gleam/result.{unwrap}
 ///
 /// pub fn forward_chunks(
 ///   reply_to: Subject(String),
-/// ) -> Result(client.StreamHandle, String) {
-///   client.new()
-///   |> client.scheme(http.Http)
-///   |> client.host("localhost")
-///   |> client.port(9876)
-///   |> client.path("/stream/fast")
-///   |> client.on_stream_chunk(fn(data) {
-///     let text = bit_array.to_string(data) |> result.unwrap("<binary>")
-///     process.send(reply_to, text)
+/// ) -> Result(StreamHandle, String) {
+///   new()
+///   |> scheme(Http)
+///   |> host("localhost")
+///   |> port(9876)
+///   |> path("/stream/fast")
+///   |> on_stream_chunk(fn(data) {
+///     let text = to_string(data) |> unwrap("<binary>")
+///     send(reply_to, text)
 ///   })
-///   |> client.start_stream()
+///   |> start_stream()
 /// }
 /// ```
 pub fn on_stream_chunk(
@@ -2756,25 +2942,23 @@ pub fn on_stream_chunk(
 ///
 /// ## Example
 ///
-/// ### Report the end of a stream <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_on_stream_end.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Report the end of a stream <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_on_stream_end.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/erlang/process.{type Subject}
-/// import gleam/http
+/// import dream_http_client/client.{
+///   type StreamHandle, host, new, on_stream_end, path, port, scheme, start_stream,
+/// }
+/// import gleam/erlang/process.{type Subject, send}
+/// import gleam/http.{Http}
 ///
-/// pub fn report_end(
-///   reply_to: Subject(String),
-/// ) -> Result(client.StreamHandle, String) {
-///   client.new()
-///   |> client.scheme(http.Http)
-///   |> client.host("localhost")
-///   |> client.port(9876)
-///   |> client.path("/stream/fast")
-///   |> client.on_stream_end(fn(_headers) {
-///     process.send(reply_to, "Stream completed")
-///   })
-///   |> client.start_stream()
+/// pub fn report_end(reply_to: Subject(String)) -> Result(StreamHandle, String) {
+///   new()
+///   |> scheme(Http)
+///   |> host("localhost")
+///   |> port(9876)
+///   |> path("/stream/fast")
+///   |> on_stream_end(fn(_headers) { send(reply_to, "Stream completed") })
+///   |> start_stream()
 /// }
 /// ```
 pub fn on_stream_end(
@@ -2797,34 +2981,34 @@ pub fn on_stream_end(
 ///
 /// ## Example
 ///
-/// ### Report a stream failure <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_on_stream_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Report a stream failure <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_on_stream_error.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/erlang/process.{type Subject}
-/// import gleam/http
-/// import gleam/int
+/// import dream_http_client/client.{
+///   type StreamHandle, HttpFailure, TransportFailure, host, new, on_stream_error,
+///   path, port, scheme, start_stream, transport_error_to_string,
+/// }
+/// import gleam/erlang/process.{type Subject, send}
+/// import gleam/http.{Http}
+/// import gleam/int.{to_string}
 ///
 /// pub fn report_failure(
 ///   reply_to: Subject(String),
-/// ) -> Result(client.StreamHandle, String) {
-///   client.new()
-///   |> client.scheme(http.Http)
-///   |> client.host("localhost")
-///   |> client.port(9876)
-///   |> client.path("/status/500")
-///   |> client.on_stream_error(fn(failure) {
+/// ) -> Result(StreamHandle, String) {
+///   new()
+///   |> scheme(Http)
+///   |> host("localhost")
+///   |> port(9876)
+///   |> path("/status/500")
+///   |> on_stream_error(fn(failure) {
 ///     case failure {
-///       client.HttpFailure(response: response) ->
-///         process.send(reply_to, "HTTP " <> int.to_string(response.status))
-///       client.TransportFailure(error: error) ->
-///         process.send(
-///           reply_to,
-///           "Transport: " <> client.transport_error_to_string(error),
-///         )
+///       HttpFailure(response: response) ->
+///         send(reply_to, "HTTP " <> to_string(response.status))
+///       TransportFailure(error: error) ->
+///         send(reply_to, "Transport: " <> transport_error_to_string(error))
 ///     }
 ///   })
-///   |> client.start_stream()
+///   |> start_stream()
 /// }
 /// ```
 pub fn on_stream_error(
@@ -2852,15 +3036,15 @@ pub fn on_stream_error(
 ///
 /// ## Example
 ///
-/// ### Add headers one at a time <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_add_header.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Add headers one at a time <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_add_header.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{type ClientRequest, add_header, new}
 ///
-/// pub fn json_api_request(token: String) -> client.ClientRequest {
-///   client.new()
-///   |> client.add_header("Authorization", "Bearer " <> token)
-///   |> client.add_header("Content-Type", "application/json")
+/// pub fn json_api_request(token: String) -> ClientRequest {
+///   new()
+///   |> add_header("Authorization", "Bearer " <> token)
+///   |> add_header("Content-Type", "application/json")
 /// }
 /// ```
 pub fn add_header(
@@ -2884,15 +3068,15 @@ pub fn add_header(
 ///
 /// ## Example
 ///
-/// ### Read the method <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_method.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the method <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_method.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http.{Post}
+/// import dream_http_client/client.{get_method, method, new}
+/// import gleam/http.{type Method, Post}
 ///
-/// pub fn request_method() -> http.Method {
-///   let request = client.new() |> client.method(Post)
-///   client.get_method(request)
+/// pub fn request_method() -> Method {
+///   let request = new() |> method(Post)
+///   get_method(request)
 /// }
 /// ```
 pub fn get_method(client_request: ClientRequest) -> Method {
@@ -2905,15 +3089,15 @@ pub fn get_method(client_request: ClientRequest) -> Method {
 ///
 /// ## Example
 ///
-/// ### Read the scheme <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_scheme.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the scheme <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_scheme.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http.{Http}
+/// import dream_http_client/client.{get_scheme, new, scheme}
+/// import gleam/http.{type Scheme, Http}
 ///
-/// pub fn request_scheme() -> http.Scheme {
-///   let request = client.new() |> client.scheme(Http)
-///   client.get_scheme(request)
+/// pub fn request_scheme() -> Scheme {
+///   let request = new() |> scheme(Http)
+///   get_scheme(request)
 /// }
 /// ```
 pub fn get_scheme(client_request: ClientRequest) -> Scheme {
@@ -2926,14 +3110,14 @@ pub fn get_scheme(client_request: ClientRequest) -> Scheme {
 ///
 /// ## Example
 ///
-/// ### Read the host <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_host.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the host <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_host.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{get_host, host, new}
 ///
 /// pub fn request_host() -> String {
-///   let request = client.new() |> client.host("api.example.com")
-///   client.get_host(request)
+///   let request = new() |> host("api.example.com")
+///   get_host(request)
 /// }
 /// ```
 pub fn get_host(client_request: ClientRequest) -> String {
@@ -2947,15 +3131,15 @@ pub fn get_host(client_request: ClientRequest) -> String {
 ///
 /// ## Example
 ///
-/// ### Read the port <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_port.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the port <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_port.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{get_port, new, port}
 /// import gleam/option.{type Option}
 ///
 /// pub fn request_port() -> Option(Int) {
-///   let request = client.new() |> client.port(8080)
-///   client.get_port(request)
+///   let request = new() |> port(8080)
+///   get_port(request)
 /// }
 /// ```
 pub fn get_port(client_request: ClientRequest) -> Option(Int) {
@@ -2968,14 +3152,14 @@ pub fn get_port(client_request: ClientRequest) -> Option(Int) {
 ///
 /// ## Example
 ///
-/// ### Read the path <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_path.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the path <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_path.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{get_path, new, path}
 ///
 /// pub fn request_path() -> String {
-///   let request = client.new() |> client.path("/api/users")
-///   client.get_path(request)
+///   let request = new() |> path("/api/users")
+///   get_path(request)
 /// }
 /// ```
 pub fn get_path(client_request: ClientRequest) -> String {
@@ -2988,15 +3172,15 @@ pub fn get_path(client_request: ClientRequest) -> String {
 ///
 /// ## Example
 ///
-/// ### Read the query string <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_query.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the query string <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_query.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{get_query, new, query}
 /// import gleam/option.{type Option}
 ///
 /// pub fn request_query() -> Option(String) {
-///   let request = client.new() |> client.query("page=1&limit=10")
-///   client.get_query(request)
+///   let request = new() |> query("page=1&limit=10")
+///   get_query(request)
 /// }
 /// ```
 pub fn get_query(client_request: ClientRequest) -> Option(String) {
@@ -3009,17 +3193,17 @@ pub fn get_query(client_request: ClientRequest) -> Option(String) {
 ///
 /// ## Example
 ///
-/// ### Read the headers <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_headers.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the headers <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_headers.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{type Header, add_header, get_headers, new}
 ///
-/// pub fn request_headers() -> List(client.Header) {
+/// pub fn request_headers() -> List(Header) {
 ///   let request =
-///     client.new()
-///     |> client.add_header("Authorization", "Bearer token")
-///     |> client.add_header("Content-Type", "application/json")
-///   client.get_headers(request)
+///     new()
+///     |> add_header("Authorization", "Bearer token")
+///     |> add_header("Content-Type", "application/json")
+///   get_headers(request)
 /// }
 /// ```
 pub fn get_headers(client_request: ClientRequest) -> List(Header) {
@@ -3033,14 +3217,14 @@ pub fn get_headers(client_request: ClientRequest) -> List(Header) {
 ///
 /// ## Example
 ///
-/// ### Read the body <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_body.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the body <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_body.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{body, get_body, new}
 ///
 /// pub fn request_body() -> BitArray {
-///   let request = client.new() |> client.body("{\"name\": \"Alice\"}")
-///   client.get_body(request)
+///   let request = new() |> body("{\"name\": \"Alice\"}")
+///   get_body(request)
 /// }
 /// ```
 pub fn get_body(client_request: ClientRequest) -> BitArray {
@@ -3054,15 +3238,15 @@ pub fn get_body(client_request: ClientRequest) -> BitArray {
 ///
 /// ## Example
 ///
-/// ### Read the timeout <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_timeout.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the timeout <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_timeout.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{get_timeout, new, timeout}
 /// import gleam/option.{type Option}
 ///
 /// pub fn request_timeout() -> Option(Int) {
-///   let request = client.new() |> client.timeout(5000)
-///   client.get_timeout(request)
+///   let request = new() |> timeout(5000)
+///   get_timeout(request)
 /// }
 /// ```
 pub fn get_timeout(client_request: ClientRequest) -> Option(Int) {
@@ -3075,27 +3259,31 @@ pub fn get_timeout(client_request: ClientRequest) -> Option(Int) {
 ///
 /// ## Example
 ///
-/// ### Read the request settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_request_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the request settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_request_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type ClientRequest, auto_redirect, certificate_authority_file, connect_timeout,
+///   get_auto_redirect, get_certificate_authority_file, get_connect_timeout, host,
+///   new,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn internal_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.host("internal.example.com")
-///   |> client.certificate_authority_file("certs/internal-ca.pem")
-///   |> client.connect_timeout(2000)
-///   |> client.auto_redirect(False)
+/// pub fn internal_request() -> ClientRequest {
+///   new()
+///   |> host("internal.example.com")
+///   |> certificate_authority_file("certs/internal-ca.pem")
+///   |> connect_timeout(2000)
+///   |> auto_redirect(False)
 /// }
 ///
 /// pub fn request_settings(
-///   request: client.ClientRequest,
+///   request: ClientRequest,
 /// ) -> #(Option(String), Option(Int), Option(Bool)) {
 ///   #(
-///     client.get_certificate_authority_file(request),
-///     client.get_connect_timeout(request),
-///     client.get_auto_redirect(request),
+///     get_certificate_authority_file(request),
+///     get_connect_timeout(request),
+///     get_auto_redirect(request),
 ///   )
 /// }
 /// ```
@@ -3109,27 +3297,31 @@ pub fn get_connect_timeout(client_request: ClientRequest) -> Option(Int) {
 ///
 /// ## Example
 ///
-/// ### Read the request settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_request_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the request settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_request_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type ClientRequest, auto_redirect, certificate_authority_file, connect_timeout,
+///   get_auto_redirect, get_certificate_authority_file, get_connect_timeout, host,
+///   new,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn internal_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.host("internal.example.com")
-///   |> client.certificate_authority_file("certs/internal-ca.pem")
-///   |> client.connect_timeout(2000)
-///   |> client.auto_redirect(False)
+/// pub fn internal_request() -> ClientRequest {
+///   new()
+///   |> host("internal.example.com")
+///   |> certificate_authority_file("certs/internal-ca.pem")
+///   |> connect_timeout(2000)
+///   |> auto_redirect(False)
 /// }
 ///
 /// pub fn request_settings(
-///   request: client.ClientRequest,
+///   request: ClientRequest,
 /// ) -> #(Option(String), Option(Int), Option(Bool)) {
 ///   #(
-///     client.get_certificate_authority_file(request),
-///     client.get_connect_timeout(request),
-///     client.get_auto_redirect(request),
+///     get_certificate_authority_file(request),
+///     get_connect_timeout(request),
+///     get_auto_redirect(request),
 ///   )
 /// }
 /// ```
@@ -3142,15 +3334,17 @@ pub fn get_auto_redirect(client_request: ClientRequest) -> Option(Bool) {
 /// Returns `None` if no explicit protocol preference has been set,
 /// meaning transport-specific defaults will apply.
 ///
-/// ### Read the protocols <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_protocols.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the protocols <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_protocols.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{Http2Only}
+/// import dream_http_client/client.{
+///   type Protocols, Http2Only, get_protocols, new, protocols,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn request_protocols() -> Option(client.Protocols) {
-///   let request = client.new() |> client.protocols(Http2Only)
-///   client.get_protocols(request)
+/// pub fn request_protocols() -> Option(Protocols) {
+///   let request = new() |> protocols(Http2Only)
+///   get_protocols(request)
 /// }
 /// ```
 pub fn get_protocols(client_request: ClientRequest) -> Option(Protocols) {
@@ -3163,27 +3357,31 @@ pub fn get_protocols(client_request: ClientRequest) -> Option(Protocols) {
 ///
 /// ## Example
 ///
-/// ### Read the request settings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_request_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Read the request settings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_request_settings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
+/// import dream_http_client/client.{
+///   type ClientRequest, auto_redirect, certificate_authority_file, connect_timeout,
+///   get_auto_redirect, get_certificate_authority_file, get_connect_timeout, host,
+///   new,
+/// }
 /// import gleam/option.{type Option}
 ///
-/// pub fn internal_request() -> client.ClientRequest {
-///   client.new()
-///   |> client.host("internal.example.com")
-///   |> client.certificate_authority_file("certs/internal-ca.pem")
-///   |> client.connect_timeout(2000)
-///   |> client.auto_redirect(False)
+/// pub fn internal_request() -> ClientRequest {
+///   new()
+///   |> host("internal.example.com")
+///   |> certificate_authority_file("certs/internal-ca.pem")
+///   |> connect_timeout(2000)
+///   |> auto_redirect(False)
 /// }
 ///
 /// pub fn request_settings(
-///   request: client.ClientRequest,
+///   request: ClientRequest,
 /// ) -> #(Option(String), Option(Int), Option(Bool)) {
 ///   #(
-///     client.get_certificate_authority_file(request),
-///     client.get_connect_timeout(request),
-///     client.get_auto_redirect(request),
+///     get_certificate_authority_file(request),
+///     get_connect_timeout(request),
+///     get_auto_redirect(request),
 ///   )
 /// }
 /// ```
@@ -3206,30 +3404,30 @@ pub fn get_certificate_authority_file(
 ///
 /// ## Example
 ///
-/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Give the model calls their own pool <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_pool.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/option.{type Option}
+/// import dream_http_client/client.{
+///   type ClientRequest, type ConnectionPool, body, get_pool,
+///   get_pool_max_connections, host, new, new_pool, path,
+/// }
+/// import gleam/option.{type Option, map}
 ///
-/// pub fn model_pool() -> client.ConnectionPool {
-///   client.new_pool(max_connections: 3)
+/// pub fn model_pool() -> ConnectionPool {
+///   new_pool(max_connections: 3)
 /// }
 ///
-/// pub fn model_request(
-///   pool: client.ConnectionPool,
-///   prompt: String,
-/// ) -> client.ClientRequest {
-///   client.new()
-///   |> client.host("api.llm.example")
-///   |> client.path("/v1/chat")
-///   |> client.body(prompt)
+/// pub fn model_request(pool: ConnectionPool, prompt: String) -> ClientRequest {
+///   new()
+///   |> host("api.llm.example")
+///   |> path("/v1/chat")
+///   |> body(prompt)
 ///   |> client.pool(pool)
 /// }
 ///
-/// pub fn pool_limit(request: client.ClientRequest) -> Option(Int) {
-///   client.get_pool(request)
-///   |> option.map(client.get_pool_max_connections)
+/// pub fn pool_limit(request: ClientRequest) -> Option(Int) {
+///   get_pool(request)
+///   |> map(get_pool_max_connections)
 /// }
 /// ```
 pub fn get_pool(client_request: ClientRequest) -> Option(ConnectionPool) {
@@ -3242,23 +3440,23 @@ pub fn get_pool(client_request: ClientRequest) -> Option(ConnectionPool) {
 ///
 /// ## Example
 ///
-/// ### Check for a recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_get_recorder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Check for a recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_get_recorder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import dream_http_client/recorder.{directory, mode, start}
-/// import gleam/option
-/// import gleam/result
+/// import dream_http_client/client.{get_recorder}
+/// import dream_http_client/recorder.{Record, directory, mode, start}
+/// import gleam/option.{is_some}
+/// import gleam/result.{map}
 ///
 /// pub fn has_recorder(mocks_directory: String) -> Result(Bool, String) {
-///   use rec <- result.map(
+///   use rec <- map(
 ///     recorder.new()
 ///     |> directory(mocks_directory)
-///     |> mode(recorder.Record)
+///     |> mode(Record)
 ///     |> start(),
 ///   )
 ///   let request = client.new() |> client.recorder(rec)
-///   option.is_some(client.get_recorder(request))
+///   is_some(get_recorder(request))
 /// }
 /// ```
 pub fn get_recorder(
@@ -3287,25 +3485,27 @@ pub fn get_recorder(
 ///
 /// ## Example
 ///
-/// ### Match a message to its stream <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_request_id.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Match a message to its stream <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_request_id.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/erlang/process
-/// import gleam/http
-/// import gleam/result
+/// import dream_http_client/client.{
+///   cancel_stream, host, new, path, port, scheme, stream_to,
+/// }
+/// import gleam/erlang/process.{new_subject, receive}
+/// import gleam/http.{Http}
+/// import gleam/result.{try}
 ///
 /// pub fn first_message_is_ours() -> Result(Bool, String) {
-///   let inbox = process.new_subject()
+///   let inbox = new_subject()
 ///   let request =
-///     client.new()
-///     |> client.scheme(http.Http)
-///     |> client.host("localhost")
-///     |> client.port(9876)
-///     |> client.path("/stream/fast")
-///   use request_id <- result.try(client.stream_to(request, inbox))
-///   let first_message = process.receive(inbox, 5000)
-///   client.cancel_stream(request_id)
+///     new()
+///     |> scheme(Http)
+///     |> host("localhost")
+///     |> port(9876)
+///     |> path("/stream/fast")
+///   use request_id <- try(stream_to(request, inbox))
+///   let first_message = receive(inbox, 5000)
+///   cancel_stream(request_id)
 ///   case first_message {
 ///     // Every message of the stream carries the id that stream_to returned
 ///     Ok(message) -> Ok(message.request_id == request_id)
@@ -3340,24 +3540,24 @@ pub opaque type RequestId {
 ///
 /// ## Example
 ///
-/// ### Handle stream messages in an actor <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/stream_to_actor.gleam#L50-L67"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Handle stream messages in an actor <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/stream_to_actor.gleam#L56-L73"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// fn handle_stream_message(
 ///   state: State,
 ///   message: StreamMessage,
-/// ) -> actor.Next(State, StreamMessage) {
+/// ) -> Next(State, StreamMessage) {
 ///   case message {
-///     StreamStart(..) -> actor.continue(state)
+///     StreamStart(..) -> continue(state)
 ///     Chunk(data: data, ..) ->
-///       actor.continue(State(..state, body: bit_array.append(state.body, data)))
+///       continue(State(..state, body: append(state.body, data)))
 ///     StreamEnd(..) -> {
-///       process.send(state.done, Ok(state.body))
-///       actor.stop()
+///       send(state.done, Ok(state.body))
+///       stop()
 ///     }
 ///     StreamError(error: error, ..) -> {
-///       process.send(state.done, Error(stream_failure_to_string(error)))
-///       actor.stop()
+///       send(state.done, Error(stream_failure_to_string(error)))
+///       stop()
 ///     }
 ///   }
 /// }
@@ -3402,25 +3602,27 @@ pub type StreamMessage {
 ///
 /// ## Example
 ///
-/// ### Wait for a stream <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_stream_handle.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Wait for a stream <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_stream_handle.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
-/// import gleam/result
+/// import dream_http_client/client.{
+///   await_stream, host, is_stream_active, new, path, port, scheme, start_stream,
+/// }
+/// import gleam/http.{Http}
+/// import gleam/result.{map}
 ///
 /// pub fn run_to_end() -> Result(Bool, String) {
 ///   let request =
-///     client.new()
-///     |> client.scheme(http.Http)
-///     |> client.host("localhost")
-///     |> client.port(9876)
-///     |> client.path("/stream/fast")
-///   use stream <- result.map(client.start_stream(request))
+///     new()
+///     |> scheme(Http)
+///     |> host("localhost")
+///     |> port(9876)
+///     |> path("/stream/fast")
+///   use stream <- map(start_stream(request))
 ///   // Wait for completion
-///   client.await_stream(stream)
+///   await_stream(stream)
 ///   // False: the stream is done
-///   client.is_stream_active(stream)
+///   is_stream_active(stream)
 /// }
 /// ```
 pub opaque type StreamHandle {
@@ -3463,21 +3665,21 @@ pub opaque type StreamHandle {
 ///
 /// ## Example
 ///
-/// ### Send and handle errors <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/blocking_send.gleam#L5-L30"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Send and handle errors <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/blocking_send.gleam#L5-L30"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{
-///   RequestError, ResponseError, host, path, port, scheme, send,
+///   RequestError, ResponseError, body_text, host, new, path, port, scheme, send,
 ///   transport_error_to_string,
 /// }
-/// import gleam/http
-/// import gleam/int
+/// import gleam/http.{Http}
+/// import gleam/int.{to_string}
 /// import gleam/result
 ///
 /// pub fn fetch_text() -> Result(String, String) {
 ///   let result =
-///     client.new()
-///     |> scheme(http.Http)
+///     new()
+///     |> scheme(Http)
 ///     |> host("localhost")
 ///     |> port(9876)
 ///     |> path("/text")
@@ -3485,10 +3687,10 @@ pub opaque type StreamHandle {
 ///
 ///   case result {
 ///     Ok(response) ->
-///       client.body_text(response)
+///       body_text(response)
 ///       |> result.replace_error("The body is not text")
 ///     Error(ResponseError(response: response)) ->
-///       Error("HTTP error " <> int.to_string(response.status))
+///       Error("HTTP error " <> to_string(response.status))
 ///     Error(RequestError(error: error)) -> Error(transport_error_to_string(error))
 ///   }
 /// }
@@ -3524,7 +3726,7 @@ fn send_with_recorder(
 /// What the recorder of a request says to do with it.
 type RecorderAnswer {
   /// A recording matches: play its response back.
-  PlayRecording(response: recording.RecordedResponse)
+  PlayRecording(response: RecordedResponse)
   /// No recording matches, and the recorder is not in playback mode: send
   /// the request to the network (and record it in record mode).
   SendLive
@@ -3537,10 +3739,10 @@ type RecorderAnswer {
 /// `send`, `stream_yielder`, `start_stream` and `stream_to` all use it.
 fn ask_recorder(
   recorder_instance: recorder.Recorder,
-  recorded_request: recording.RecordedRequest,
+  recorded_request: RecordedRequest,
 ) -> RecorderAnswer {
   case recorder.find_recording(recorder_instance, recorded_request) {
-    Ok(option.Some(recording.Recording(_, response))) -> PlayRecording(response)
+    Ok(option.Some(Recording(_, response))) -> PlayRecording(response)
     Ok(option.None) ->
       answer_without_recording(recorder_instance, recorded_request)
     Error(reason) -> RecorderFailure(Unexpected(raw: reason))
@@ -3551,7 +3753,7 @@ fn ask_recorder(
 // the other modes it goes to the network.
 fn answer_without_recording(
   recorder_instance: recorder.Recorder,
-  recorded_request: recording.RecordedRequest,
+  recorded_request: RecordedRequest,
 ) -> RecorderAnswer {
   case recorder.playback_miss(recorder_instance, recorded_request) {
     option.Some(miss) ->
@@ -3566,12 +3768,12 @@ fn answer_without_recording(
 }
 
 fn handle_recorded_blocking_response(
-  response: recording.RecordedResponse,
+  response: RecordedResponse,
 ) -> Result(HttpResponse, SendError) {
   case response {
-    recording.BlockingResponse(status, headers, body) ->
+    BlockingResponse(status, headers, body) ->
       response_result(status, headers, body)
-    recording.StreamingResponse(_, _, _) ->
+    StreamingResponse(_, _, _) ->
       Error(
         RequestError(error: Unexpected(
           raw: "Recording contains streaming response, use stream_yielder() instead",
@@ -3583,12 +3785,12 @@ fn handle_recorded_blocking_response(
 fn send_and_maybe_record(
   client_request: ClientRequest,
   recorder_instance: recorder.Recorder,
-  recorded_request: recording.RecordedRequest,
+  recorded_request: RecordedRequest,
 ) -> Result(HttpResponse, SendError) {
   case send_client_request_via_gun_with_meta(client_request) {
     Ok(#(status, headers, body)) -> {
       let recorded_response =
-        recording.BlockingResponse(status: status, headers: headers, body: body)
+        BlockingResponse(status: status, headers: headers, body: body)
       let response_for_recording = case
         recorder.is_record_mode(recorder_instance)
       {
@@ -3617,13 +3819,13 @@ fn send_and_maybe_record(
 // failed write is the error of the call.
 fn record_response_if_needed(
   recorder_instance: recorder.Recorder,
-  recorded_request: recording.RecordedRequest,
-  response: recording.RecordedResponse,
+  recorded_request: RecordedRequest,
+  response: RecordedResponse,
 ) -> Result(Nil, String) {
   case recorder.is_record_mode(recorder_instance) {
     True -> {
       let recorder_entry =
-        recording.Recording(request: recorded_request, response: response)
+        Recording(request: recorded_request, response: response)
       recorder.add_recording(recorder_instance, recorder_entry)
     }
     False -> Ok(Nil)
@@ -3666,8 +3868,8 @@ fn send_client_request_via_gun_with_meta(
 
 fn client_request_to_recorded_request(
   client_request: ClientRequest,
-) -> recording.RecordedRequest {
-  recording.RecordedRequest(
+) -> RecordedRequest {
+  RecordedRequest(
     method: client_request.method,
     scheme: client_request.scheme,
     host: client_request.host,
@@ -3800,69 +4002,71 @@ fn send_sync(
 ///
 /// **Streaming and processing chunks as they arrive:**
 ///
-/// ### Count the bytes of a stream <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/stream_yielder_basic.gleam#L5-L29"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Count the bytes of a stream <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/stream_yielder_basic.gleam#L5-L29"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{
-///   type StreamFailure, host, path, port, scheme, stream_yielder,
+///   type StreamFailure, host, new, path, port, scheme, stream_yielder,
 /// }
-/// import gleam/bytes_tree.{type BytesTree}
-/// import gleam/http
-/// import gleam/result
-/// import gleam/yielder
+/// import gleam/bytes_tree.{type BytesTree, byte_size}
+/// import gleam/http.{Http}
+/// import gleam/result.{map}
+/// import gleam/yielder.{try_fold}
 ///
 /// pub fn count_stream_bytes() -> Result(Int, StreamFailure) {
-///   client.new()
-///   |> scheme(http.Http)
+///   new()
+///   |> scheme(Http)
 ///   |> host("localhost")
 ///   |> port(9876)
 ///   |> path("/stream/fast")
 ///   |> stream_yielder()
-///   |> yielder.try_fold(0, add_chunk_size)
+///   |> try_fold(0, add_chunk_size)
 /// }
 ///
 /// fn add_chunk_size(
 ///   total: Int,
 ///   chunk_result: Result(BytesTree, StreamFailure),
 /// ) -> Result(Int, StreamFailure) {
-///   use chunk <- result.map(chunk_result)
-///   total + bytes_tree.byte_size(chunk)
+///   use chunk <- map(chunk_result)
+///   total + byte_size(chunk)
 /// }
 /// ```
 ///
 /// **Collecting all chunks into a list:**
 ///
-/// ### Collect a stream into a string <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_stream_to_string.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Collect a stream into a string <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_stream_to_string.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{host, path, port, scheme, stream_yielder}
-/// import gleam/bit_array
-/// import gleam/bytes_tree
-/// import gleam/http
-/// import gleam/list
-/// import gleam/result
-/// import gleam/string
-/// import gleam/yielder
+/// import dream_http_client/client.{
+///   host, new, path, port, scheme, stream_failure_to_string, stream_yielder,
+/// }
+/// import gleam/bit_array.{to_string}
+/// import gleam/bytes_tree.{to_bit_array}
+/// import gleam/http.{Http}
+/// import gleam/list.{map, try_map}
+/// import gleam/result.{unwrap}
+/// import gleam/string.{join}
+/// import gleam/yielder.{to_list}
 ///
 /// pub fn stream_to_string() -> Result(String, String) {
 ///   // The stream ends by itself: no need for take()
 ///   let chunks =
-///     client.new()
-///     |> scheme(http.Http)
+///     new()
+///     |> scheme(Http)
 ///     |> host("localhost")
 ///     |> port(9876)
 ///     |> path("/stream/fast")
 ///     |> stream_yielder()
-///     |> yielder.to_list()
+///     |> to_list()
 ///
-///   case list.try_map(chunks, fn(chunk) { chunk }) {
+///   case try_map(chunks, fn(chunk) { chunk }) {
 ///     Ok(chunk_list) ->
 ///       chunk_list
-///       |> list.map(bytes_tree.to_bit_array)
-///       |> list.map(fn(data) { bit_array.to_string(data) |> result.unwrap("") })
-///       |> string.join("")
+///       |> map(to_bit_array)
+///       |> map(fn(data) { to_string(data) |> unwrap("") })
+///       |> join("")
 ///       |> Ok
-///     Error(failure) -> Error(client.stream_failure_to_string(failure))
+///     Error(failure) -> Error(stream_failure_to_string(failure))
 ///   }
 /// }
 /// ```
@@ -4150,13 +4354,13 @@ fn convert_time_unit(time: Int, from_unit: Atom, to_unit: Atom) -> Int
 // `reversed_chunks` holds the chunks newest first.
 fn save_stream_recording(
   recorder_instance: recorder.Recorder,
-  recorded_request: recording.RecordedRequest,
+  recorded_request: RecordedRequest,
   status: Int,
   headers: List(#(String, String)),
   reversed_chunks: List(recording.Chunk),
 ) -> Result(Nil, String) {
   let response =
-    recording.StreamingResponse(
+    StreamingResponse(
       status: status,
       headers: headers,
       chunks: reverse(reversed_chunks),
@@ -4164,7 +4368,7 @@ fn save_stream_recording(
 
   recorder.add_recording(
     recorder_instance,
-    recording.Recording(request: recorded_request, response: response),
+    Recording(request: recorded_request, response: response),
   )
 }
 
@@ -4233,7 +4437,7 @@ type StreamHandlers {
 type StreamRecording {
   StreamRecording(
     recorder: recorder.Recorder,
-    recorded_request: recording.RecordedRequest,
+    recorded_request: RecordedRequest,
     status: Int,
     headers: List(#(String, String)),
     chunks: List(recording.Chunk),
@@ -4300,22 +4504,22 @@ fn record_element(index: Int, record: Dynamic) -> TranslatorMessage
 ///
 /// ## Example
 ///
-/// ### Stream with callbacks <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/stream_messages_basic.gleam#L5-L54"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Stream with callbacks <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/stream_messages_basic.gleam#L5-L54"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{
-///   type Header, type StreamFailure, await_stream, host, on_stream_chunk,
+///   type Header, type StreamFailure, await_stream, host, new, on_stream_chunk,
 ///   on_stream_end, on_stream_error, on_stream_start, path, port, scheme,
 ///   start_stream, stream_failure_to_string,
 /// }
-/// import gleam/bit_array
-/// import gleam/http
-/// import gleam/io
+/// import gleam/bit_array.{to_string}
+/// import gleam/http.{Http}
+/// import gleam/io.{print, println, println_error}
 ///
 /// pub fn stream_and_print() -> Result(Nil, String) {
 ///   let stream_result =
-///     client.new()
-///     |> scheme(http.Http)
+///     new()
+///     |> scheme(Http)
 ///     |> host("localhost")
 ///     |> port(9876)
 ///     |> path("/stream/fast")
@@ -4336,22 +4540,22 @@ fn record_element(index: Int, record: Dynamic) -> TranslatorMessage
 /// }
 ///
 /// fn print_stream_start(_headers: List(Header)) -> Nil {
-///   io.println("Stream started")
+///   println("Stream started")
 /// }
 ///
 /// fn print_chunk(data: BitArray) -> Nil {
-///   case bit_array.to_string(data) {
-///     Ok(text) -> io.print(text)
-///     Error(Nil) -> io.print("<binary>")
+///   case to_string(data) {
+///     Ok(text) -> print(text)
+///     Error(Nil) -> print("<binary>")
 ///   }
 /// }
 ///
 /// fn print_stream_end(_headers: List(Header)) -> Nil {
-///   io.println("\nStream completed")
+///   println("\nStream completed")
 /// }
 ///
 /// fn print_stream_error(failure: StreamFailure) -> Nil {
-///   io.println_error("Stream error: " <> stream_failure_to_string(failure))
+///   println_error("Stream error: " <> stream_failure_to_string(failure))
 /// }
 /// ```
 pub fn start_stream(request: ClientRequest) -> Result(StreamHandle, String) {
@@ -4422,32 +4626,38 @@ pub fn start_stream(request: ClientRequest) -> Result(StreamHandle, String) {
 ///
 /// ## Example
 ///
-/// ### Stream into an actor <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/stream_to_actor.gleam#L5-L75"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Stream into an actor <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/stream_to_actor.gleam#L5-L81"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/client.{
-///   type StreamMessage, Chunk, StreamEnd, StreamError, StreamStart, host, path,
-///   port, scheme, stream_failure_to_string, stream_to,
+///   type StreamMessage, Chunk, StreamEnd, StreamError, StreamStart, host, new,
+///   path, port, scheme, stream_failure_to_string, stream_to,
 /// }
-/// import gleam/bit_array
-/// import gleam/erlang/process.{type Subject}
-/// import gleam/http
-/// import gleam/otp/actor
-/// import gleam/result
+/// import gleam/bit_array.{append}
+/// import gleam/erlang/process.{
+///   type Subject, new_selector, new_subject, receive, select, send,
+/// }
+/// import gleam/http.{Http}
+/// import gleam/otp/actor.{
+///   type Initialised, type Next, type StartError, InitExited, InitFailed,
+///   InitTimeout, continue, initialised, new_with_initialiser, on_message,
+///   selecting, start, stop,
+/// }
+/// import gleam/result.{map, map_error, try}
 ///
 /// pub type State {
 ///   State(body: BitArray, done: Subject(Result(BitArray, String)))
 /// }
 ///
 /// pub fn download_body() -> Result(BitArray, String) {
-///   let done = process.new_subject()
-///   use _started <- result.try(
-///     actor.new_with_initialiser(1000, fn(_self) { start_download(done) })
-///     |> actor.on_message(handle_stream_message)
-///     |> actor.start
-///     |> result.map_error(describe_start_error),
+///   let done = new_subject()
+///   use _started <- try(
+///     new_with_initialiser(1000, fn(_self) { start_download(done) })
+///     |> on_message(handle_stream_message)
+///     |> start
+///     |> map_error(describe_start_error),
 ///   )
-///   case process.receive(done, 10_000) {
+///   case receive(done, 10_000) {
 ///     Ok(body_result) -> body_result
 ///     Error(Nil) -> Error("The download did not end within 10 seconds")
 ///   }
@@ -4455,45 +4665,45 @@ pub fn start_stream(request: ClientRequest) -> Result(StreamHandle, String) {
 ///
 /// fn start_download(
 ///   done: Subject(Result(BitArray, String)),
-/// ) -> Result(actor.Initialised(State, StreamMessage, Nil), String) {
-///   let inbox = process.new_subject()
+/// ) -> Result(Initialised(State, StreamMessage, Nil), String) {
+///   let inbox = new_subject()
 ///   let request =
-///     client.new()
-///     |> scheme(http.Http)
+///     new()
+///     |> scheme(Http)
 ///     |> host("localhost")
 ///     |> port(9876)
 ///     |> path("/stream/fast")
 ///   // The actor owns the stream: the stream stops when the actor stops
-///   use _request_id <- result.map(stream_to(request, inbox))
-///   let selector = process.new_selector() |> process.select(inbox)
-///   actor.initialised(State(body: <<>>, done: done))
-///   |> actor.selecting(selector)
+///   use _request_id <- map(stream_to(request, inbox))
+///   let selector = new_selector() |> select(inbox)
+///   initialised(State(body: <<>>, done: done))
+///   |> selecting(selector)
 /// }
 ///
 /// fn handle_stream_message(
 ///   state: State,
 ///   message: StreamMessage,
-/// ) -> actor.Next(State, StreamMessage) {
+/// ) -> Next(State, StreamMessage) {
 ///   case message {
-///     StreamStart(..) -> actor.continue(state)
+///     StreamStart(..) -> continue(state)
 ///     Chunk(data: data, ..) ->
-///       actor.continue(State(..state, body: bit_array.append(state.body, data)))
+///       continue(State(..state, body: append(state.body, data)))
 ///     StreamEnd(..) -> {
-///       process.send(state.done, Ok(state.body))
-///       actor.stop()
+///       send(state.done, Ok(state.body))
+///       stop()
 ///     }
 ///     StreamError(error: error, ..) -> {
-///       process.send(state.done, Error(stream_failure_to_string(error)))
-///       actor.stop()
+///       send(state.done, Error(stream_failure_to_string(error)))
+///       stop()
 ///     }
 ///   }
 /// }
 ///
-/// fn describe_start_error(error: actor.StartError) -> String {
+/// fn describe_start_error(error: StartError) -> String {
 ///   case error {
-///     actor.InitTimeout -> "The download actor did not start in time"
-///     actor.InitFailed(reason) -> reason
-///     actor.InitExited(_reason) -> "The download actor stopped while it started"
+///     InitTimeout -> "The download actor did not start in time"
+///     InitFailed(reason) -> reason
+///     InitExited(_reason) -> "The download actor stopped while it started"
 ///   }
 /// }
 /// ```
@@ -4604,7 +4814,7 @@ fn stream_with_recorder(
 
 fn new_stream_recording(
   recorder_instance: recorder.Recorder,
-  recorded_request: recording.RecordedRequest,
+  recorded_request: RecordedRequest,
 ) -> Option(StreamRecording) {
   case recorder.is_record_mode(recorder_instance) {
     True ->
@@ -4642,11 +4852,11 @@ type Playback {
   PlaybackStream(headers: List(Header), chunks: List(recording.Chunk))
 }
 
-fn recorded_playback(response: recording.RecordedResponse) -> Playback {
+fn recorded_playback(response: RecordedResponse) -> Playback {
   case response {
-    recording.StreamingResponse(status, headers, chunks) ->
+    StreamingResponse(status, headers, chunks) ->
       playback_of(status, headers, chunks)
-    recording.BlockingResponse(status, headers, body) ->
+    BlockingResponse(status, headers, body) ->
       playback_of(status, headers, [recording.Chunk(data: body, delay_ms: 0)])
   }
 }
@@ -4919,23 +5129,25 @@ fn record_stream_error(
 ///
 /// ## Example
 ///
-/// ### Cancel a stream <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_cancel_stream_handle.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Cancel a stream <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_cancel_stream_handle.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
-/// import gleam/result
+/// import dream_http_client/client.{
+///   cancel_stream_handle, host, new, path, port, scheme, start_stream,
+/// }
+/// import gleam/http.{Http}
+/// import gleam/result.{map}
 ///
 /// pub fn start_then_cancel() -> Result(Nil, String) {
 ///   let request =
-///     client.new()
-///     |> client.scheme(http.Http)
-///     |> client.host("localhost")
-///     |> client.port(9876)
-///     |> client.path("/stream/slow")
-///   use stream <- result.map(client.start_stream(request))
+///     new()
+///     |> scheme(Http)
+///     |> host("localhost")
+///     |> port(9876)
+///     |> path("/stream/slow")
+///   use stream <- map(start_stream(request))
 ///   // Later:
-///   client.cancel_stream_handle(stream)
+///   cancel_stream_handle(stream)
 /// }
 /// ```
 pub fn cancel_stream_handle(handle: StreamHandle) -> Nil {
@@ -4949,23 +5161,26 @@ pub fn cancel_stream_handle(handle: StreamHandle) -> Nil {
 ///
 /// ## Example
 ///
-/// ### Check a running stream <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_is_stream_active.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Check a running stream <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_is_stream_active.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
-/// import gleam/result
+/// import dream_http_client/client.{
+///   cancel_stream_handle, host, is_stream_active, new, path, port, scheme,
+///   start_stream,
+/// }
+/// import gleam/http.{Http}
+/// import gleam/result.{map}
 ///
 /// pub fn running_after_start() -> Result(Bool, String) {
 ///   let request =
-///     client.new()
-///     |> client.scheme(http.Http)
-///     |> client.host("localhost")
-///     |> client.port(9876)
-///     |> client.path("/stream/slow")
-///   use stream <- result.map(client.start_stream(request))
-///   let active = client.is_stream_active(stream)
-///   client.cancel_stream_handle(stream)
+///     new()
+///     |> scheme(Http)
+///     |> host("localhost")
+///     |> port(9876)
+///     |> path("/stream/slow")
+///   use stream <- map(start_stream(request))
+///   let active = is_stream_active(stream)
+///   cancel_stream_handle(stream)
 ///   active
 /// }
 /// ```
@@ -4986,25 +5201,27 @@ pub fn is_stream_active(handle: StreamHandle) -> Bool {
 ///
 /// ## Example
 ///
-/// ### Wait for a stream <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_stream_handle.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Wait for a stream <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_stream_handle.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/http
-/// import gleam/result
+/// import dream_http_client/client.{
+///   await_stream, host, is_stream_active, new, path, port, scheme, start_stream,
+/// }
+/// import gleam/http.{Http}
+/// import gleam/result.{map}
 ///
 /// pub fn run_to_end() -> Result(Bool, String) {
 ///   let request =
-///     client.new()
-///     |> client.scheme(http.Http)
-///     |> client.host("localhost")
-///     |> client.port(9876)
-///     |> client.path("/stream/fast")
-///   use stream <- result.map(client.start_stream(request))
+///     new()
+///     |> scheme(Http)
+///     |> host("localhost")
+///     |> port(9876)
+///     |> path("/stream/fast")
+///   use stream <- map(start_stream(request))
 ///   // Wait for completion
-///   client.await_stream(stream)
+///   await_stream(stream)
 ///   // False: the stream is done
-///   client.is_stream_active(stream)
+///   is_stream_active(stream)
 /// }
 /// ```
 pub fn await_stream(handle: StreamHandle) -> Nil {
@@ -5044,25 +5261,27 @@ pub fn await_stream(handle: StreamHandle) -> Nil {
 ///
 /// ## Example
 ///
-/// ### Cancel a stream <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_client_cancel_stream.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Cancel a stream <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_cancel_stream.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import gleam/erlang/process
-/// import gleam/http
-/// import gleam/result
+/// import dream_http_client/client.{
+///   cancel_stream, host, new, path, port, scheme, stream_to,
+/// }
+/// import gleam/erlang/process.{new_subject}
+/// import gleam/http.{Http}
+/// import gleam/result.{map}
 ///
 /// pub fn start_then_cancel() -> Result(Nil, String) {
-///   let inbox = process.new_subject()
+///   let inbox = new_subject()
 ///   let request =
-///     client.new()
-///     |> client.scheme(http.Http)
-///     |> client.host("localhost")
-///     |> client.port(9876)
-///     |> client.path("/stream/fast")
-///   use request_id <- result.map(client.stream_to(request, inbox))
+///     new()
+///     |> scheme(Http)
+///     |> host("localhost")
+///     |> port(9876)
+///     |> path("/stream/fast")
+///   use request_id <- map(stream_to(request, inbox))
 ///   // Later: no message of this stream comes after the cancel
-///   client.cancel_stream(request_id)
+///   cancel_stream(request_id)
 /// }
 /// ```
 ///

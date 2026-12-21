@@ -1,15 +1,17 @@
-import dream_http_client/client
-import gleam/http
-import gleam/result
+import dream_http_client/client.{
+  cancel_stream_handle, host, new, path, port, scheme, start_stream,
+}
+import gleam/http.{Http}
+import gleam/result.{map}
 
 pub fn start_then_cancel() -> Result(Nil, String) {
   let request =
-    client.new()
-    |> client.scheme(http.Http)
-    |> client.host("localhost")
-    |> client.port(9876)
-    |> client.path("/stream/slow")
-  use stream <- result.map(client.start_stream(request))
+    new()
+    |> scheme(Http)
+    |> host("localhost")
+    |> port(9876)
+    |> path("/stream/slow")
+  use stream <- map(start_stream(request))
   // Later:
-  client.cancel_stream_handle(stream)
+  cancel_stream_handle(stream)
 }

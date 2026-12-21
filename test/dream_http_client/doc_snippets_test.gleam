@@ -3,96 +3,103 @@
 //// The requests go to dream_mock_server, which the test main starts on
 //// localhost:9876.
 
-import dream_http_client/client
-import dream_http_client/recorder
-import dream_http_client/recording
+import dream_http_client/client.{
+  ConnectFailed, Goaway, Header, Http2Only, HttpResponse, LogWarning, NoError,
+  RefusedStream, StreamReset, TimedOut, TransportFailure, add_header, get_body,
+  get_headers, get_host, get_method, get_path, get_pool, get_port, get_protocols,
+  get_query, get_scheme, get_timeout, new, transport_config,
+}
+import dream_http_client/recorder.{Playback, Record, is_playback_mode, stop}
+import dream_http_client/recording.{BlockingResponse, Chunk, StreamingResponse}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/mock_server
-import fixtures/recorded
-import fixtures/temp_directory
-import gleam/erlang/process
-import gleam/http
+import fixtures/mock_server.{get}
+import fixtures/recorded.{
+  ok_response, secret_post_request, text_recording, text_request,
+}
+import fixtures/temp_directory.{path}
+import gleam/erlang/process.{new_subject, receive}
+import gleam/http.{Get, Http, Post}
 import gleam/option.{None, Some}
-import gleam/result
+import gleam/result.{map}
 import snippets/doc_client_add_header
-import snippets/doc_client_auto_redirect
-import snippets/doc_client_body
-import snippets/doc_client_body_bits
-import snippets/doc_client_body_text
-import snippets/doc_client_call_api
+import snippets/doc_client_auto_redirect.{redirect_status}
+import snippets/doc_client_body.{create_user_request}
+import snippets/doc_client_body_bits.{upload_request}
+import snippets/doc_client_body_text.{text_of}
+import snippets/doc_client_call_api.{call_api}
 import snippets/doc_client_cancel_stream
 import snippets/doc_client_cancel_stream_handle
-import snippets/doc_client_connect_timeout
-import snippets/doc_client_describe_response
-import snippets/doc_client_describe_target
-import snippets/doc_client_explain_stream_failure
-import snippets/doc_client_explain_transport_error
-import snippets/doc_client_first_header
-import snippets/doc_client_get_body
-import snippets/doc_client_get_headers
-import snippets/doc_client_get_host
-import snippets/doc_client_get_log_level
-import snippets/doc_client_get_method
-import snippets/doc_client_get_path
-import snippets/doc_client_get_port
-import snippets/doc_client_get_protocols
-import snippets/doc_client_get_query
-import snippets/doc_client_get_recorder
-import snippets/doc_client_get_scheme
-import snippets/doc_client_get_timeout
+import snippets/doc_client_connect_timeout.{fetch_with_connect_timeout}
+import snippets/doc_client_describe_response.{describe_response}
+import snippets/doc_client_describe_target.{describe_target}
+import snippets/doc_client_explain_stream_failure.{explain_failure}
+import snippets/doc_client_explain_transport_error.{explain}
+import snippets/doc_client_first_header.{first_header}
+import snippets/doc_client_get_body.{request_body}
+import snippets/doc_client_get_headers.{request_headers}
+import snippets/doc_client_get_host.{request_host}
+import snippets/doc_client_get_log_level.{default_log_level}
+import snippets/doc_client_get_method.{request_method}
+import snippets/doc_client_get_path.{request_path}
+import snippets/doc_client_get_port.{request_port}
+import snippets/doc_client_get_protocols.{request_protocols}
+import snippets/doc_client_get_query.{request_query}
+import snippets/doc_client_get_recorder.{has_recorder}
+import snippets/doc_client_get_scheme.{request_scheme}
+import snippets/doc_client_get_timeout.{request_timeout}
 import snippets/doc_client_headers
-import snippets/doc_client_host
-import snippets/doc_client_http2_only
-import snippets/doc_client_is_stream_active
-import snippets/doc_client_method
+import snippets/doc_client_host.{api_request}
+import snippets/doc_client_http2_only.{http2_only_request}
+import snippets/doc_client_is_stream_active.{running_after_start}
+import snippets/doc_client_method.{post_request}
 import snippets/doc_client_new
-import snippets/doc_client_on_stream_chunk
-import snippets/doc_client_on_stream_end
-import snippets/doc_client_on_stream_error
-import snippets/doc_client_on_stream_start
+import snippets/doc_client_on_stream_chunk.{forward_chunks}
+import snippets/doc_client_on_stream_end.{report_end}
+import snippets/doc_client_on_stream_error.{report_failure}
+import snippets/doc_client_on_stream_start.{report_header_count}
 import snippets/doc_client_path
-import snippets/doc_client_pool
-import snippets/doc_client_port
-import snippets/doc_client_query
-import snippets/doc_client_record_call
-import snippets/doc_client_recorder
-import snippets/doc_client_request_id
-import snippets/doc_client_request_settings
-import snippets/doc_client_scheme
-import snippets/doc_client_send_error
-import snippets/doc_client_stream_failure_to_string
-import snippets/doc_client_stream_handle
-import snippets/doc_client_stream_to_string
-import snippets/doc_client_timeout
-import snippets/doc_client_transport_error_to_string
-import snippets/doc_client_transport_getters
-import snippets/doc_client_transport_tuning
-import snippets/doc_matching_key
-import snippets/doc_matching_scrubbed_key
-import snippets/doc_recorder_add_recording
-import snippets/doc_recorder_builder
-import snippets/doc_recorder_builder_steps
-import snippets/doc_recorder_find_recording
-import snippets/doc_recorder_get_recordings
-import snippets/doc_recorder_is_record_mode
-import snippets/doc_recorder_parse_mode
-import snippets/doc_recorder_record_and_stop
-import snippets/doc_recorder_request_transformer
-import snippets/doc_recorder_start
-import snippets/doc_recorder_stop
-import snippets/doc_recorder_transform_response
-import snippets/doc_recording_chunk
-import snippets/doc_recording_decode
-import snippets/doc_recording_encode
-import snippets/doc_recording_file
-import snippets/doc_recording_recording
+import snippets/doc_client_pool.{model_pool, model_request, pool_limit}
+import snippets/doc_client_port.{local_request}
+import snippets/doc_client_query.{first_page_request}
+import snippets/doc_client_record_call.{record_call}
+import snippets/doc_client_recorder.{recorded_request}
+import snippets/doc_client_request_id.{first_message_is_ours}
+import snippets/doc_client_request_settings.{internal_request, request_settings}
+import snippets/doc_client_scheme.{plain_http_request}
+import snippets/doc_client_send_error.{send_and_describe}
+import snippets/doc_client_stream_failure_to_string.{timeout_message}
+import snippets/doc_client_stream_handle.{run_to_end}
+import snippets/doc_client_stream_to_string.{stream_to_string}
+import snippets/doc_client_timeout.{slow_request}
+import snippets/doc_client_transport_error_to_string.{connect_failed_message}
+import snippets/doc_client_transport_getters.{pool_settings, trusted_file}
+import snippets/doc_client_transport_tuning.{tuned_transport}
+import snippets/doc_matching_key.{method_and_url_builder}
+import snippets/doc_matching_scrubbed_key.{start_scrubbed}
+import snippets/doc_recorder_add_recording.{add_by_hand}
+import snippets/doc_recorder_builder.{playback_builder}
+import snippets/doc_recorder_builder_steps.{record_builder}
+import snippets/doc_recorder_find_recording.{look_up_text}
+import snippets/doc_recorder_get_recordings.{count_captured}
+import snippets/doc_recorder_is_record_mode.{recording_mode_active}
+import snippets/doc_recorder_parse_mode.{start_from_text}
+import snippets/doc_recorder_record_and_stop.{record_and_stop}
+import snippets/doc_recorder_request_transformer.{scrubbing_builder}
+import snippets/doc_recorder_start.{start_playback}
+import snippets/doc_recorder_stop.{start_and_stop}
+import snippets/doc_recorder_transform_response.{scrubbed}
+import snippets/doc_recording_chunk.{greeting_chunk}
+import snippets/doc_recording_decode.{count_entries}
+import snippets/doc_recording_encode.{to_json_string}
+import snippets/doc_recording_file.{file_of}
+import snippets/doc_recording_recording.{pair}
 import snippets/doc_recording_request
-import snippets/doc_recording_response
-import snippets/doc_storage_load
-import snippets/doc_storage_save_many
-import snippets/doc_storage_save_one
+import snippets/doc_recording_response.{blocking, streaming}
+import snippets/doc_storage_load.{describe_recordings}
+import snippets/doc_storage_save_many.{save_all}
+import snippets/doc_storage_save_one.{save_one}
 
 pub fn tests() -> TestSuite {
   describe("doc comment snippets", [
@@ -100,8 +107,8 @@ pub fn tests() -> TestSuite {
       it("tuned_transport sets every pool setting", fn() {
         // Act
         let value =
-          doc_client_transport_tuning.tuned_transport()
-          |> doc_client_transport_getters.pool_settings
+          tuned_transport()
+          |> pool_settings
 
         // Assert
         value
@@ -115,8 +122,8 @@ pub fn tests() -> TestSuite {
       it("tuned_transport sets the certificate authority file", fn() {
         // Act
         let value =
-          doc_client_transport_tuning.tuned_transport()
-          |> doc_client_transport_getters.trusted_file
+          tuned_transport()
+          |> trusted_file
 
         // Assert
         value
@@ -128,8 +135,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_transport_getters", [
       it("trusted_file is None by default", fn() {
         // Act
-        let value =
-          doc_client_transport_getters.trusted_file(client.transport_config())
+        let value = trusted_file(transport_config())
 
         // Assert
         value
@@ -141,11 +147,10 @@ pub fn tests() -> TestSuite {
     group("doc_client_body_text", [
       it("text_of gives the text of a UTF-8 body", fn() {
         // Arrange
-        let response =
-          client.HttpResponse(status: 200, headers: [], body: <<"Hello">>)
+        let response = HttpResponse(status: 200, headers: [], body: <<"Hello">>)
 
         // Act
-        let value = doc_client_body_text.text_of(response)
+        let value = text_of(response)
 
         // Assert
         value
@@ -155,11 +160,10 @@ pub fn tests() -> TestSuite {
       }),
       it("text_of says when the body is not text", fn() {
         // Arrange
-        let response =
-          client.HttpResponse(status: 200, headers: [], body: <<255, 0>>)
+        let response = HttpResponse(status: 200, headers: [], body: <<255, 0>>)
 
         // Act
-        let value = doc_client_body_text.text_of(response)
+        let value = text_of(response)
 
         // Assert
         value
@@ -171,12 +175,12 @@ pub fn tests() -> TestSuite {
     group("doc_client_pool", [
       it("pool_limit reads the limit of the pool of the request", fn() {
         // Arrange
-        let pool = doc_client_pool.model_pool()
+        let pool = model_pool()
 
         // Act
         let value =
-          doc_client_pool.model_request(pool, "Hello")
-          |> doc_client_pool.pool_limit
+          model_request(pool, "Hello")
+          |> pool_limit
 
         // Assert
         value
@@ -186,11 +190,10 @@ pub fn tests() -> TestSuite {
       }),
       it("get_pool gives the pool of the request", fn() {
         // Arrange
-        let pool = doc_client_pool.model_pool()
+        let pool = model_pool()
 
         // Act
-        let value =
-          doc_client_pool.model_request(pool, "Hello") |> client.get_pool
+        let value = model_request(pool, "Hello") |> get_pool
 
         // Assert
         value
@@ -200,7 +203,7 @@ pub fn tests() -> TestSuite {
       }),
       it("get_pool gives None for a request with no pool", fn() {
         // Act
-        let value = client.new() |> client.get_pool
+        let value = new() |> get_pool
 
         // Assert
         value
@@ -213,8 +216,8 @@ pub fn tests() -> TestSuite {
       it("request_settings reads the request settings", fn() {
         // Act
         let value =
-          doc_client_request_settings.internal_request()
-          |> doc_client_request_settings.request_settings
+          internal_request()
+          |> request_settings
 
         // Assert
         value
@@ -227,21 +230,21 @@ pub fn tests() -> TestSuite {
       it("record_builder sets the mode and directory", fn() {
         // Act
         let value =
-          doc_recorder_builder_steps.record_builder("mocks")
+          record_builder("mocks")
           |> fn(builder) { #(builder.mode, builder.directory) }
 
         // Assert
         value
         |> should
-        |> be_equal(#(recorder.Record, Some("mocks")))
+        |> be_equal(#(Record, Some("mocks")))
         |> or_fail_with("The mode and directory should be set")
       }),
       it("record_builder drops the request headers", fn() {
         // Act
         let value =
-          doc_recorder_builder_steps.record_builder("mocks").request_transformer(
-            recorded.secret_post_request("s3cr3t"),
-          ).headers
+          record_builder("mocks").request_transformer(secret_post_request(
+            "s3cr3t",
+          )).headers
 
         // Assert
         value
@@ -252,15 +255,15 @@ pub fn tests() -> TestSuite {
       it("record_builder drops the response body", fn() {
         // Act
         let value =
-          doc_recorder_builder_steps.record_builder("mocks").response_transformer(
-            recorded.text_request(),
-            recorded.ok_response("secret"),
+          record_builder("mocks").response_transformer(
+            text_request(),
+            ok_response("secret"),
           )
 
         // Assert
         value
         |> should
-        |> be_equal(recorded.ok_response(""))
+        |> be_equal(ok_response(""))
         |> or_fail_with("The response transformer should drop the body")
       }),
     ]),
@@ -268,16 +271,16 @@ pub fn tests() -> TestSuite {
       it("scrubbed drops the body", fn() {
         // Act
         let value =
-          doc_recorder_transform_response.scrubbed(
-            temp_directory.path("doc_transform_response"),
-            recorded.text_request(),
-            recorded.ok_response("secret"),
+          scrubbed(
+            path("doc_transform_response"),
+            text_request(),
+            ok_response("secret"),
           )
 
         // Assert
         value
         |> should
-        |> be_equal(Ok(recorded.ok_response("")))
+        |> be_equal(Ok(ok_response("")))
         |> or_fail_with("The recorder should apply the response transformer")
       }),
     ]),
@@ -285,14 +288,14 @@ pub fn tests() -> TestSuite {
       it("json_api_request adds both headers", fn() {
         // Act
         let value =
-          doc_client_add_header.json_api_request("secret") |> client.get_headers
+          doc_client_add_header.json_api_request("secret") |> get_headers
 
         // Assert
         value
         |> should
         |> be_equal([
-          client.Header("Content-Type", "application/json"),
-          client.Header("Authorization", "Bearer secret"),
+          Header("Content-Type", "application/json"),
+          Header("Authorization", "Bearer secret"),
         ])
         |> or_fail_with("json_api_request adds both headers")
       }),
@@ -300,7 +303,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_auto_redirect", [
       it("redirect_status returns the 301", fn() {
         // Act
-        let value = doc_client_auto_redirect.redirect_status()
+        let value = redirect_status()
 
         // Assert
         value
@@ -312,7 +315,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_body", [
       it("create_user_request sets the JSON body", fn() {
         // Act
-        let value = doc_client_body.create_user_request() |> client.get_body
+        let value = create_user_request() |> get_body
 
         // Assert
         value
@@ -325,8 +328,8 @@ pub fn tests() -> TestSuite {
       it("upload_request sets the exact bytes of the body", fn() {
         // Act
         let value =
-          doc_client_body_bits.upload_request(<<37, 80, 68, 70, 255, 0>>)
-          |> client.get_body
+          upload_request(<<37, 80, 68, 70, 255, 0>>)
+          |> get_body
 
         // Assert
         value
@@ -338,7 +341,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_call_api", [
       it("call_api returns the body", fn() {
         // Act
-        let value = doc_client_call_api.call_api("secret")
+        let value = call_api("secret")
 
         // Assert
         value
@@ -362,7 +365,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_request_id", [
       it("first_message_is_ours returns Ok(True)", fn() {
         // Act
-        let value = doc_client_request_id.first_message_is_ours()
+        let value = first_message_is_ours()
 
         // Assert
         value
@@ -386,7 +389,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_connect_timeout", [
       it("fetch_with_connect_timeout returns the body", fn() {
         // Act
-        let value = doc_client_connect_timeout.fetch_with_connect_timeout()
+        let value = fetch_with_connect_timeout()
 
         // Assert
         value
@@ -398,10 +401,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_describe_response", [
       it("describe_response reads a 200", fn() {
         // Act
-        let value =
-          doc_client_describe_response.describe_response(mock_server.get(
-            "/text",
-          ))
+        let value = describe_response(get("/text"))
 
         // Assert
         value
@@ -413,7 +413,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_describe_target", [
       it("describe_target names the host and path", fn() {
         // Act
-        let value = doc_client_describe_target.describe_target()
+        let value = describe_target()
 
         // Assert
         value
@@ -426,9 +426,7 @@ pub fn tests() -> TestSuite {
       it("explain_failure reads a refused connection", fn() {
         // Act
         let value =
-          doc_client_explain_stream_failure.explain_failure(
-            client.TransportFailure(client.ConnectFailed("Connection refused")),
-          )
+          explain_failure(TransportFailure(ConnectFailed("Connection refused")))
 
         // Assert
         value
@@ -441,8 +439,8 @@ pub fn tests() -> TestSuite {
       it("explain reads a refused stream", fn() {
         // Act
         let value =
-          doc_client_explain_transport_error.explain(client.StreamReset(
-            code: client.RefusedStream,
+          explain(StreamReset(
+            code: RefusedStream,
             description: "Stream reset by server.",
           ))
 
@@ -455,8 +453,8 @@ pub fn tests() -> TestSuite {
       it("explain reads a GOAWAY", fn() {
         // Act
         let value =
-          doc_client_explain_transport_error.explain(client.Goaway(
-            code: client.NoError,
+          explain(Goaway(
+            code: NoError,
             description: "The connection is going away.",
           ))
 
@@ -468,10 +466,7 @@ pub fn tests() -> TestSuite {
       }),
       it("explain reads a timeout", fn() {
         // Act
-        let value =
-          doc_client_explain_transport_error.explain(client.TimedOut(
-            timeout_ms: 5000,
-          ))
+        let value = explain(TimedOut(timeout_ms: 5000))
 
         // Assert
         value
@@ -483,10 +478,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_first_header", [
       it("first_header formats the header", fn() {
         // Act
-        let value =
-          doc_client_first_header.first_header(
-            client.new() |> client.add_header("Accept", "text/plain"),
-          )
+        let value = first_header(new() |> add_header("Accept", "text/plain"))
 
         // Assert
         value
@@ -498,7 +490,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_get_body", [
       it("request_body reads the value", fn() {
         // Act
-        let value = doc_client_get_body.request_body()
+        let value = request_body()
 
         // Assert
         value
@@ -510,14 +502,14 @@ pub fn tests() -> TestSuite {
     group("doc_client_get_headers", [
       it("request_headers reads the value", fn() {
         // Act
-        let value = doc_client_get_headers.request_headers()
+        let value = request_headers()
 
         // Assert
         value
         |> should
         |> be_equal([
-          client.Header("Content-Type", "application/json"),
-          client.Header("Authorization", "Bearer token"),
+          Header("Content-Type", "application/json"),
+          Header("Authorization", "Bearer token"),
         ])
         |> or_fail_with("request_headers reads the value")
       }),
@@ -525,7 +517,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_get_host", [
       it("request_host reads the value", fn() {
         // Act
-        let value = doc_client_get_host.request_host()
+        let value = request_host()
 
         // Assert
         value
@@ -537,31 +529,31 @@ pub fn tests() -> TestSuite {
     group("doc_client_get_log_level", [
       it("default_log_level is LogWarning", fn() {
         // Act
-        let value = doc_client_get_log_level.default_log_level()
+        let value = default_log_level()
 
         // Assert
         value
         |> should
-        |> be_equal(client.LogWarning)
+        |> be_equal(LogWarning)
         |> or_fail_with("default_log_level is LogWarning")
       }),
     ]),
     group("doc_client_get_method", [
       it("request_method reads the value", fn() {
         // Act
-        let value = doc_client_get_method.request_method()
+        let value = request_method()
 
         // Assert
         value
         |> should
-        |> be_equal(http.Post)
+        |> be_equal(Post)
         |> or_fail_with("request_method reads the value")
       }),
     ]),
     group("doc_client_get_path", [
       it("request_path reads the value", fn() {
         // Act
-        let value = doc_client_get_path.request_path()
+        let value = request_path()
 
         // Assert
         value
@@ -573,7 +565,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_get_port", [
       it("request_port reads the value", fn() {
         // Act
-        let value = doc_client_get_port.request_port()
+        let value = request_port()
 
         // Assert
         value
@@ -585,19 +577,19 @@ pub fn tests() -> TestSuite {
     group("doc_client_get_protocols", [
       it("request_protocols reads the value", fn() {
         // Act
-        let value = doc_client_get_protocols.request_protocols()
+        let value = request_protocols()
 
         // Assert
         value
         |> should
-        |> be_equal(Some(client.Http2Only))
+        |> be_equal(Some(Http2Only))
         |> or_fail_with("request_protocols reads the value")
       }),
     ]),
     group("doc_client_get_query", [
       it("request_query reads the value", fn() {
         // Act
-        let value = doc_client_get_query.request_query()
+        let value = request_query()
 
         // Assert
         value
@@ -609,10 +601,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_get_recorder", [
       it("has_recorder finds the recorder", fn() {
         // Act
-        let value =
-          doc_client_get_recorder.has_recorder(temp_directory.path(
-            "doc_get_recorder",
-          ))
+        let value = has_recorder(path("doc_get_recorder"))
 
         // Assert
         value
@@ -624,19 +613,19 @@ pub fn tests() -> TestSuite {
     group("doc_client_get_scheme", [
       it("request_scheme reads the value", fn() {
         // Act
-        let value = doc_client_get_scheme.request_scheme()
+        let value = request_scheme()
 
         // Assert
         value
         |> should
-        |> be_equal(http.Http)
+        |> be_equal(Http)
         |> or_fail_with("request_scheme reads the value")
       }),
     ]),
     group("doc_client_get_timeout", [
       it("request_timeout reads the value", fn() {
         // Act
-        let value = doc_client_get_timeout.request_timeout()
+        let value = request_timeout()
 
         // Assert
         value
@@ -648,15 +637,14 @@ pub fn tests() -> TestSuite {
     group("doc_client_headers", [
       it("json_api_request sets both headers", fn() {
         // Act
-        let value =
-          doc_client_headers.json_api_request("secret") |> client.get_headers
+        let value = doc_client_headers.json_api_request("secret") |> get_headers
 
         // Assert
         value
         |> should
         |> be_equal([
-          client.Header("Authorization", "Bearer secret"),
-          client.Header("Content-Type", "application/json"),
+          Header("Authorization", "Bearer secret"),
+          Header("Content-Type", "application/json"),
         ])
         |> or_fail_with("json_api_request sets both headers")
       }),
@@ -664,7 +652,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_host", [
       it("api_request builds the request", fn() {
         // Act
-        let value = doc_client_host.api_request() |> client.get_host
+        let value = api_request() |> get_host
 
         // Assert
         value
@@ -676,20 +664,19 @@ pub fn tests() -> TestSuite {
     group("doc_client_http2_only", [
       it("http2_only_request sets Http2Only", fn() {
         // Act
-        let value =
-          doc_client_http2_only.http2_only_request() |> client.get_protocols
+        let value = http2_only_request() |> get_protocols
 
         // Assert
         value
         |> should
-        |> be_equal(Some(client.Http2Only))
+        |> be_equal(Some(Http2Only))
         |> or_fail_with("http2_only_request sets Http2Only")
       }),
     ]),
     group("doc_client_is_stream_active", [
       it("running_after_start sees the stream run", fn() {
         // Act
-        let value = doc_client_is_stream_active.running_after_start()
+        let value = running_after_start()
 
         // Assert
         value
@@ -701,12 +688,12 @@ pub fn tests() -> TestSuite {
     group("doc_client_method", [
       it("post_request builds the request", fn() {
         // Act
-        let value = doc_client_method.post_request() |> client.get_method
+        let value = post_request() |> get_method
 
         // Assert
         value
         |> should
-        |> be_equal(http.Post)
+        |> be_equal(Post)
         |> or_fail_with("post_request builds the request")
       }),
     ]),
@@ -716,29 +703,24 @@ pub fn tests() -> TestSuite {
         let value =
           doc_client_new.user_request()
           |> fn(request) {
-            #(
-              client.get_host(request),
-              client.get_path(request),
-              client.get_method(request),
-            )
+            #(get_host(request), get_path(request), get_method(request))
           }
 
         // Assert
         value
         |> should
-        |> be_equal(#("api.example.com", "/users/123", http.Get))
+        |> be_equal(#("api.example.com", "/users/123", Get))
         |> or_fail_with("user_request builds the request")
       }),
     ]),
     group("doc_client_on_stream_chunk", [
       it("forward_chunks sends the first chunk", fn() {
         // Arrange
-        let chunks = process.new_subject()
-        let assert Ok(_handle) =
-          doc_client_on_stream_chunk.forward_chunks(chunks)
+        let chunks = new_subject()
+        let assert Ok(_handle) = forward_chunks(chunks)
 
         // Act
-        let value = process.receive(chunks, 5000)
+        let value = receive(chunks, 5000)
 
         // Assert
         value
@@ -750,11 +732,11 @@ pub fn tests() -> TestSuite {
     group("doc_client_on_stream_end", [
       it("report_end sends a message at the end", fn() {
         // Arrange
-        let ends = process.new_subject()
-        let assert Ok(_handle) = doc_client_on_stream_end.report_end(ends)
+        let ends = new_subject()
+        let assert Ok(_handle) = report_end(ends)
 
         // Act
-        let value = process.receive(ends, 10_000)
+        let value = receive(ends, 10_000)
 
         // Assert
         value
@@ -766,12 +748,11 @@ pub fn tests() -> TestSuite {
     group("doc_client_on_stream_error", [
       it("report_failure sends the HTTP status", fn() {
         // Arrange
-        let failures = process.new_subject()
-        let assert Ok(_handle) =
-          doc_client_on_stream_error.report_failure(failures)
+        let failures = new_subject()
+        let assert Ok(_handle) = report_failure(failures)
 
         // Act
-        let value = process.receive(failures, 5000)
+        let value = receive(failures, 5000)
 
         // Assert
         value
@@ -783,12 +764,11 @@ pub fn tests() -> TestSuite {
     group("doc_client_on_stream_start", [
       it("report_header_count sends the header count", fn() {
         // Arrange
-        let counts = process.new_subject()
-        let assert Ok(_handle) =
-          doc_client_on_stream_start.report_header_count(counts)
+        let counts = new_subject()
+        let assert Ok(_handle) = report_header_count(counts)
 
         // Act
-        let value = process.receive(counts, 5000)
+        let value = receive(counts, 5000)
 
         // Assert
         value
@@ -800,7 +780,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_path", [
       it("user_request builds the request", fn() {
         // Act
-        let value = doc_client_path.user_request() |> client.get_path
+        let value = doc_client_path.user_request() |> get_path
 
         // Assert
         value
@@ -812,7 +792,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_port", [
       it("local_request builds the request", fn() {
         // Act
-        let value = doc_client_port.local_request() |> client.get_port
+        let value = local_request() |> get_port
 
         // Assert
         value
@@ -824,7 +804,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_query", [
       it("first_page_request builds the request", fn() {
         // Act
-        let value = doc_client_query.first_page_request() |> client.get_query
+        let value = first_page_request() |> get_query
 
         // Assert
         value
@@ -836,10 +816,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_record_call", [
       it("record_call returns the body", fn() {
         // Act
-        let value =
-          doc_client_record_call.record_call(temp_directory.path(
-            "doc_record_call",
-          ))
+        let value = record_call(path("doc_record_call"))
 
         // Assert
         value
@@ -852,10 +829,8 @@ pub fn tests() -> TestSuite {
       it("recorded_request keeps the host", fn() {
         // Act
         let value =
-          doc_client_recorder.recorded_request(temp_directory.path(
-            "doc_client_recorder",
-          ))
-          |> result.map(client.get_host)
+          recorded_request(path("doc_client_recorder"))
+          |> map(get_host)
 
         // Assert
         value
@@ -867,20 +842,19 @@ pub fn tests() -> TestSuite {
     group("doc_client_scheme", [
       it("plain_http_request builds the request", fn() {
         // Act
-        let value = doc_client_scheme.plain_http_request() |> client.get_scheme
+        let value = plain_http_request() |> get_scheme
 
         // Assert
         value
         |> should
-        |> be_equal(http.Http)
+        |> be_equal(Http)
         |> or_fail_with("plain_http_request builds the request")
       }),
     ]),
     group("doc_client_send_error", [
       it("send_and_describe reads a 404", fn() {
         // Act
-        let value =
-          doc_client_send_error.send_and_describe(mock_server.get("/status/404"))
+        let value = send_and_describe(get("/status/404"))
 
         // Assert
         value
@@ -892,7 +866,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_stream_failure_to_string", [
       it("timeout_message describes the failure", fn() {
         // Act
-        let value = doc_client_stream_failure_to_string.timeout_message()
+        let value = timeout_message()
 
         // Assert
         value
@@ -904,7 +878,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_stream_handle", [
       it("run_to_end leaves no active stream", fn() {
         // Act
-        let value = doc_client_stream_handle.run_to_end()
+        let value = run_to_end()
 
         // Assert
         value
@@ -916,7 +890,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_stream_to_string", [
       it("stream_to_string joins the chunks", fn() {
         // Act
-        let value = doc_client_stream_to_string.stream_to_string()
+        let value = stream_to_string()
 
         // Assert
         value
@@ -931,7 +905,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_timeout", [
       it("slow_request builds the request", fn() {
         // Act
-        let value = doc_client_timeout.slow_request() |> client.get_timeout
+        let value = slow_request() |> get_timeout
 
         // Assert
         value
@@ -943,8 +917,7 @@ pub fn tests() -> TestSuite {
     group("doc_client_transport_error_to_string", [
       it("connect_failed_message describes the error", fn() {
         // Act
-        let value =
-          doc_client_transport_error_to_string.connect_failed_message()
+        let value = connect_failed_message()
 
         // Assert
         value
@@ -956,8 +929,7 @@ pub fn tests() -> TestSuite {
     group("doc_matching_key", [
       it("method_and_url_builder keys on method and URL", fn() {
         // Act
-        let value =
-          doc_matching_key.method_and_url_builder().key(recorded.text_request())
+        let value = method_and_url_builder().key(text_request())
 
         // Assert
         value
@@ -969,10 +941,7 @@ pub fn tests() -> TestSuite {
     group("doc_matching_scrubbed_key", [
       it("start_scrubbed starts in record mode", fn() {
         // Act
-        let value =
-          doc_matching_scrubbed_key.start_scrubbed(temp_directory.path(
-            "doc_scrubbed_key",
-          ))
+        let value = start_scrubbed(path("doc_scrubbed_key"))
 
         // Assert
         value
@@ -984,10 +953,7 @@ pub fn tests() -> TestSuite {
     group("doc_recorder_add_recording", [
       it("add_by_hand keeps the recording", fn() {
         // Act
-        let value =
-          doc_recorder_add_recording.add_by_hand(temp_directory.path(
-            "doc_add_by_hand",
-          ))
+        let value = add_by_hand(path("doc_add_by_hand"))
 
         // Assert
         value
@@ -1000,21 +966,20 @@ pub fn tests() -> TestSuite {
       it("playback_builder sets the mode and directory", fn() {
         // Act
         let value =
-          doc_recorder_builder.playback_builder()
+          playback_builder()
           |> fn(builder) { #(builder.mode, builder.directory) }
 
         // Assert
         value
         |> should
-        |> be_equal(#(recorder.Playback, Some("mocks/api")))
+        |> be_equal(#(Playback, Some("mocks/api")))
         |> or_fail_with("playback_builder sets the mode and directory")
       }),
     ]),
     group("doc_recorder_find_recording", [
       it("look_up_text finds the fixture", fn() {
         // Act
-        let value =
-          doc_recorder_find_recording.look_up_text("test/fixtures/api")
+        let value = look_up_text("test/fixtures/api")
 
         // Assert
         value
@@ -1026,10 +991,7 @@ pub fn tests() -> TestSuite {
     group("doc_recorder_get_recordings", [
       it("count_captured counts one recording", fn() {
         // Act
-        let value =
-          doc_recorder_get_recordings.count_captured(temp_directory.path(
-            "doc_get_recordings",
-          ))
+        let value = count_captured(path("doc_get_recordings"))
 
         // Assert
         value
@@ -1041,10 +1003,7 @@ pub fn tests() -> TestSuite {
     group("doc_recorder_is_record_mode", [
       it("recording_mode_active is True", fn() {
         // Act
-        let value =
-          doc_recorder_is_record_mode.recording_mode_active(temp_directory.path(
-            "doc_is_record_mode",
-          ))
+        let value = recording_mode_active(path("doc_is_record_mode"))
 
         // Assert
         value
@@ -1057,8 +1016,8 @@ pub fn tests() -> TestSuite {
       it("start_from_text returns the error for an unknown mode", fn() {
         // Act
         let value =
-          doc_recorder_parse_mode.start_from_text("replay", "test/fixtures/api")
-          |> result.map(fn(_) { Nil })
+          start_from_text("replay", "test/fixtures/api")
+          |> map(fn(_) { Nil })
 
         // Assert
         value
@@ -1071,13 +1030,10 @@ pub fn tests() -> TestSuite {
       it("start_from_text starts a playback recorder", fn() {
         // Act
         let value =
-          doc_recorder_parse_mode.start_from_text(
-            "playback",
-            "test/fixtures/api",
-          )
-          |> result.map(fn(rec) {
-            let playback = recorder.is_playback_mode(rec)
-            let _stopped = recorder.stop(rec)
+          start_from_text("playback", "test/fixtures/api")
+          |> map(fn(rec) {
+            let playback = is_playback_mode(rec)
+            let _stopped = stop(rec)
             playback
           })
 
@@ -1091,10 +1047,7 @@ pub fn tests() -> TestSuite {
     group("doc_recorder_record_and_stop", [
       it("record_and_stop records and stops", fn() {
         // Act
-        let value =
-          doc_recorder_record_and_stop.record_and_stop(temp_directory.path(
-            "doc_record_and_stop",
-          ))
+        let value = record_and_stop(path("doc_record_and_stop"))
 
         // Assert
         value
@@ -1107,9 +1060,7 @@ pub fn tests() -> TestSuite {
       it("scrubbing_builder drops the Authorization header", fn() {
         // Act
         let value =
-          doc_recorder_request_transformer.scrubbing_builder().request_transformer(
-            recorded.secret_post_request("s3cr3t"),
-          ).headers
+          scrubbing_builder().request_transformer(secret_post_request("s3cr3t")).headers
 
         // Assert
         value
@@ -1121,7 +1072,7 @@ pub fn tests() -> TestSuite {
     group("doc_recorder_start", [
       it("start_playback starts in playback mode", fn() {
         // Act
-        let value = doc_recorder_start.start_playback("test/fixtures/api")
+        let value = start_playback("test/fixtures/api")
 
         // Assert
         value
@@ -1133,10 +1084,7 @@ pub fn tests() -> TestSuite {
     group("doc_recorder_stop", [
       it("start_and_stop stops the recorder", fn() {
         // Act
-        let value =
-          doc_recorder_stop.start_and_stop(temp_directory.path(
-            "doc_recorder_stop",
-          ))
+        let value = start_and_stop(path("doc_recorder_stop"))
 
         // Assert
         value
@@ -1148,7 +1096,7 @@ pub fn tests() -> TestSuite {
     group("doc_recording_chunk", [
       it("greeting_chunk waits 50ms", fn() {
         // Act
-        let value = doc_recording_chunk.greeting_chunk().delay_ms
+        let value = greeting_chunk().delay_ms
 
         // Assert
         value
@@ -1161,9 +1109,7 @@ pub fn tests() -> TestSuite {
       it("count_entries reads the fixture", fn() {
         // Act
         let value =
-          doc_recording_decode.count_entries(
-            "test/fixtures/api/GET_localhost__text_7646ad.json",
-          )
+          count_entries("test/fixtures/api/GET_localhost__text_7646ad.json")
 
         // Assert
         value
@@ -1175,7 +1121,7 @@ pub fn tests() -> TestSuite {
     group("doc_recording_encode", [
       it("to_json_string encodes an empty file", fn() {
         // Act
-        let value = doc_recording_encode.to_json_string([])
+        let value = to_json_string([])
 
         // Assert
         value
@@ -1187,7 +1133,7 @@ pub fn tests() -> TestSuite {
     group("doc_recording_file", [
       it("file_of uses version 1.0", fn() {
         // Act
-        let value = doc_recording_file.file_of([]).version
+        let value = file_of([]).version
 
         // Assert
         value
@@ -1199,16 +1145,12 @@ pub fn tests() -> TestSuite {
     group("doc_recording_recording", [
       it("pair keeps the request", fn() {
         // Act
-        let value =
-          doc_recording_recording.pair(
-            recorded.text_request(),
-            recorded.ok_response("hi"),
-          ).request
+        let value = pair(text_request(), ok_response("hi")).request
 
         // Assert
         value
         |> should
-        |> be_equal(recorded.text_request())
+        |> be_equal(text_request())
         |> or_fail_with("pair keeps the request")
       }),
     ]),
@@ -1227,18 +1169,18 @@ pub fn tests() -> TestSuite {
     group("doc_recording_response", [
       it("streaming holds two chunks", fn() {
         // Act
-        let value = doc_recording_response.streaming()
+        let value = streaming()
 
         // Assert
         value
         |> should
         |> be_equal(
-          recording.StreamingResponse(
+          StreamingResponse(
             status: 200,
             headers: [#("Content-Type", "text/event-stream")],
             chunks: [
-              recording.Chunk(data: <<"chunk1":utf8>>, delay_ms: 100),
-              recording.Chunk(data: <<"chunk2":utf8>>, delay_ms: 100),
+              Chunk(data: <<"chunk1":utf8>>, delay_ms: 100),
+              Chunk(data: <<"chunk2":utf8>>, delay_ms: 100),
             ],
           ),
         )
@@ -1246,13 +1188,13 @@ pub fn tests() -> TestSuite {
       }),
       it("blocking holds the body", fn() {
         // Act
-        let value = doc_recording_response.blocking()
+        let value = blocking()
 
         // Assert
         value
         |> should
         |> be_equal(
-          recording.BlockingResponse(
+          BlockingResponse(
             status: 200,
             headers: [#("Content-Type", "application/json")],
             body: <<"{\"users\": []}">>,
@@ -1264,7 +1206,7 @@ pub fn tests() -> TestSuite {
     group("doc_storage_load", [
       it("describe_recordings counts the fixture", fn() {
         // Act
-        let value = doc_storage_load.describe_recordings("test/fixtures/api")
+        let value = describe_recordings("test/fixtures/api")
 
         // Assert
         value
@@ -1276,11 +1218,7 @@ pub fn tests() -> TestSuite {
     group("doc_storage_save_many", [
       it("save_all saves the recordings", fn() {
         // Act
-        let value =
-          doc_storage_save_many.save_all(
-            temp_directory.path("doc_storage_save_many"),
-            [recorded.text_recording()],
-          )
+        let value = save_all(path("doc_storage_save_many"), [text_recording()])
 
         // Assert
         value
@@ -1292,11 +1230,7 @@ pub fn tests() -> TestSuite {
     group("doc_storage_save_one", [
       it("save_one saves the recording", fn() {
         // Act
-        let value =
-          doc_storage_save_one.save_one(
-            temp_directory.path("doc_storage_save_one"),
-            recorded.text_recording(),
-          )
+        let value = save_one(path("doc_storage_save_one"), text_recording())
 
         // Assert
         value

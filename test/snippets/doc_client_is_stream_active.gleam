@@ -1,16 +1,19 @@
-import dream_http_client/client
-import gleam/http
-import gleam/result
+import dream_http_client/client.{
+  cancel_stream_handle, host, is_stream_active, new, path, port, scheme,
+  start_stream,
+}
+import gleam/http.{Http}
+import gleam/result.{map}
 
 pub fn running_after_start() -> Result(Bool, String) {
   let request =
-    client.new()
-    |> client.scheme(http.Http)
-    |> client.host("localhost")
-    |> client.port(9876)
-    |> client.path("/stream/slow")
-  use stream <- result.map(client.start_stream(request))
-  let active = client.is_stream_active(stream)
-  client.cancel_stream_handle(stream)
+    new()
+    |> scheme(Http)
+    |> host("localhost")
+    |> port(9876)
+    |> path("/stream/slow")
+  use stream <- map(start_stream(request))
+  let active = is_stream_active(stream)
+  cancel_stream_handle(stream)
   active
 }

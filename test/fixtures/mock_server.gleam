@@ -3,39 +3,39 @@
 //// The test entry point starts `dream_mock_server` on `port()` before any
 //// test runs. Set `MOCK_SERVER_PORT` to use a different port.
 
-import dream_http_client/client
-import gleam/http
-import gleam/int
-import gleam/result
+import dream_http_client/client.{type ClientRequest, host, new, scheme}
+import gleam/http.{type Method, Get, Http}
+import gleam/int.{parse}
+import gleam/result.{unwrap}
 
 /// The port of the local mock server: `MOCK_SERVER_PORT`, or 9876.
 pub fn port() -> Int {
   get_env("MOCK_SERVER_PORT", "9876")
-  |> int.parse
-  |> result.unwrap(9876)
+  |> parse
+  |> unwrap(9876)
 }
 
 /// A GET request to `path` on the local mock server, over plain HTTP.
-pub fn get(path: String) -> client.ClientRequest {
-  request(http.Get, path)
+pub fn get(path: String) -> ClientRequest {
+  request(Get, path)
 }
 
 /// A request with `method` to `path` on the local mock server.
-pub fn request(method: http.Method, path: String) -> client.ClientRequest {
-  client.new()
+pub fn request(method: Method, path: String) -> ClientRequest {
+  new()
   |> client.method(method)
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
+  |> scheme(Http)
+  |> host("localhost")
   |> client.port(port())
   |> client.path(path)
 }
 
 /// A GET request to a closed port (1), so the connection is refused.
-pub fn closed_port(path: String) -> client.ClientRequest {
-  client.new()
-  |> client.method(http.Get)
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
+pub fn closed_port(path: String) -> ClientRequest {
+  new()
+  |> client.method(Get)
+  |> scheme(Http)
+  |> host("localhost")
   |> client.port(1)
   |> client.path(path)
 }

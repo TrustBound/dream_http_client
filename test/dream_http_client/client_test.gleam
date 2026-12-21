@@ -1,44 +1,51 @@
-import dream_http_client/client.{Header, Http1Only, Http2Only, Http2Preferred}
+import dream_http_client/client.{
+  Header, Http1Only, Http2Only, Http2Preferred, add_header, auto_redirect, body,
+  certificate_authority_file, connect_timeout, get_auto_redirect, get_body,
+  get_certificate_authority_file, get_connect_timeout, get_headers, get_host,
+  get_method, get_path, get_port, get_protocols, get_query, get_recorder,
+  get_scheme, get_timeout, headers, host, method, new, path, port, protocols,
+  query, scheme, timeout,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import gleam/http
-import gleam/option.{None, Some}
+import gleam/http.{Get, Http, Https, Post}
+import gleam/option.{None, Some, is_none}
 
 pub fn tests() -> TestSuite {
   describe("client request builder", [
     it("new uses GET", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_method(request)
+      let value = get_method(request)
 
       // Assert
       value
       |> should
-      |> be_equal(http.Get)
+      |> be_equal(Get)
       |> or_fail_with("new uses GET")
     }),
     it("new uses HTTPS", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_scheme(request)
+      let value = get_scheme(request)
 
       // Assert
       value
       |> should
-      |> be_equal(http.Https)
+      |> be_equal(Https)
       |> or_fail_with("new uses HTTPS")
     }),
     it("new uses host localhost", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_host(request)
+      let value = get_host(request)
 
       // Assert
       value
@@ -48,10 +55,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new sets no port", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_port(request)
+      let value = get_port(request)
 
       // Assert
       value
@@ -61,10 +68,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new uses an empty path", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_path(request)
+      let value = get_path(request)
 
       // Assert
       value
@@ -74,10 +81,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new sets no query", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_query(request)
+      let value = get_query(request)
 
       // Assert
       value
@@ -87,10 +94,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new sets no headers", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_headers(request)
+      let value = get_headers(request)
 
       // Assert
       value
@@ -100,10 +107,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new uses an empty body", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_body(request)
+      let value = get_body(request)
 
       // Assert
       value
@@ -113,10 +120,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new sets no timeout", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_timeout(request)
+      let value = get_timeout(request)
 
       // Assert
       value
@@ -126,10 +133,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new sets no connect timeout", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_connect_timeout(request)
+      let value = get_connect_timeout(request)
 
       // Assert
       value
@@ -139,10 +146,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new sets no auto redirect", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_auto_redirect(request)
+      let value = get_auto_redirect(request)
 
       // Assert
       value
@@ -152,10 +159,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new sets no protocols", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_protocols(request)
+      let value = get_protocols(request)
 
       // Assert
       value
@@ -165,10 +172,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new sets no certificate authority file", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_certificate_authority_file(request)
+      let value = get_certificate_authority_file(request)
 
       // Assert
       value
@@ -178,10 +185,10 @@ pub fn tests() -> TestSuite {
     }),
     it("new sets no recorder", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.get_recorder(request) |> option.is_none
+      let value = get_recorder(request) |> is_none
 
       // Assert
       value
@@ -191,36 +198,36 @@ pub fn tests() -> TestSuite {
     }),
     it("method sets POST", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.method(request, http.Post) |> client.get_method
+      let value = method(request, Post) |> get_method
 
       // Assert
       value
       |> should
-      |> be_equal(http.Post)
+      |> be_equal(Post)
       |> or_fail_with("method sets POST")
     }),
     it("scheme sets HTTP", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.scheme(request, http.Http) |> client.get_scheme
+      let value = scheme(request, Http) |> get_scheme
 
       // Assert
       value
       |> should
-      |> be_equal(http.Http)
+      |> be_equal(Http)
       |> or_fail_with("scheme sets HTTP")
     }),
     it("host sets the host", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.host(request, "example.com") |> client.get_host
+      let value = host(request, "example.com") |> get_host
 
       // Assert
       value
@@ -230,10 +237,10 @@ pub fn tests() -> TestSuite {
     }),
     it("port sets the port", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.port(request, 8080) |> client.get_port
+      let value = port(request, 8080) |> get_port
 
       // Assert
       value
@@ -243,10 +250,10 @@ pub fn tests() -> TestSuite {
     }),
     it("path sets the path", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.path(request, "/api/users") |> client.get_path
+      let value = path(request, "/api/users") |> get_path
 
       // Assert
       value
@@ -256,10 +263,10 @@ pub fn tests() -> TestSuite {
     }),
     it("query sets the query", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.query(request, "name=value") |> client.get_query
+      let value = query(request, "name=value") |> get_query
 
       // Assert
       value
@@ -269,12 +276,12 @@ pub fn tests() -> TestSuite {
     }),
     it("headers replaces the headers", fn() {
       // Arrange
-      let request = client.new() |> client.add_header("X-Old", "1")
+      let request = new() |> add_header("X-Old", "1")
 
       // Act
       let value =
-        client.headers(request, [Header("Authorization", "Bearer token")])
-        |> client.get_headers
+        headers(request, [Header("Authorization", "Bearer token")])
+        |> get_headers
 
       // Assert
       value
@@ -284,10 +291,10 @@ pub fn tests() -> TestSuite {
     }),
     it("body sets the body", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.body(request, "{\"key\":\"value\"}") |> client.get_body
+      let value = body(request, "{\"key\":\"value\"}") |> get_body
 
       // Assert
       value
@@ -297,10 +304,10 @@ pub fn tests() -> TestSuite {
     }),
     it("timeout sets the timeout", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.timeout(request, 60_000) |> client.get_timeout
+      let value = timeout(request, 60_000) |> get_timeout
 
       // Assert
       value
@@ -310,11 +317,10 @@ pub fn tests() -> TestSuite {
     }),
     it("connect_timeout sets the connect timeout", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value =
-        client.connect_timeout(request, 5000) |> client.get_connect_timeout
+      let value = connect_timeout(request, 5000) |> get_connect_timeout
 
       // Assert
       value
@@ -324,11 +330,10 @@ pub fn tests() -> TestSuite {
     }),
     it("connect_timeout accepts zero", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value =
-        client.connect_timeout(request, 0) |> client.get_connect_timeout
+      let value = connect_timeout(request, 0) |> get_connect_timeout
 
       // Assert
       value
@@ -338,11 +343,10 @@ pub fn tests() -> TestSuite {
     }),
     it("auto_redirect sets False", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value =
-        client.auto_redirect(request, False) |> client.get_auto_redirect
+      let value = auto_redirect(request, False) |> get_auto_redirect
 
       // Assert
       value
@@ -352,11 +356,10 @@ pub fn tests() -> TestSuite {
     }),
     it("auto_redirect sets True", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value =
-        client.auto_redirect(request, True) |> client.get_auto_redirect
+      let value = auto_redirect(request, True) |> get_auto_redirect
 
       // Assert
       value
@@ -366,11 +369,10 @@ pub fn tests() -> TestSuite {
     }),
     it("add_header adds a header", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value =
-        client.add_header(request, "X-Custom", "value") |> client.get_headers
+      let value = add_header(request, "X-Custom", "value") |> get_headers
 
       // Assert
       value
@@ -380,11 +382,10 @@ pub fn tests() -> TestSuite {
     }),
     it("add_header puts the newest header first", fn() {
       // Arrange
-      let request = client.new() |> client.add_header("X-First", "1")
+      let request = new() |> add_header("X-First", "1")
 
       // Act
-      let value =
-        client.add_header(request, "X-Second", "2") |> client.get_headers
+      let value = add_header(request, "X-Second", "2") |> get_headers
 
       // Assert
       value
@@ -394,10 +395,10 @@ pub fn tests() -> TestSuite {
     }),
     it("protocols sets Http2Only", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.protocols(request, Http2Only) |> client.get_protocols
+      let value = protocols(request, Http2Only) |> get_protocols
 
       // Assert
       value
@@ -407,10 +408,10 @@ pub fn tests() -> TestSuite {
     }),
     it("protocols sets Http1Only", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value = client.protocols(request, Http1Only) |> client.get_protocols
+      let value = protocols(request, Http1Only) |> get_protocols
 
       // Assert
       value
@@ -420,11 +421,10 @@ pub fn tests() -> TestSuite {
     }),
     it("protocols sets Http2Preferred", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
-      let value =
-        client.protocols(request, Http2Preferred) |> client.get_protocols
+      let value = protocols(request, Http2Preferred) |> get_protocols
 
       // Assert
       value
@@ -434,12 +434,12 @@ pub fn tests() -> TestSuite {
     }),
     it("certificate_authority_file sets the path", fn() {
       // Arrange
-      let request = client.new()
+      let request = new()
 
       // Act
       let value =
-        client.certificate_authority_file(request, "/etc/ssl/ca.pem")
-        |> client.get_certificate_authority_file
+        certificate_authority_file(request, "/etc/ssl/ca.pem")
+        |> get_certificate_authority_file
 
       // Assert
       value

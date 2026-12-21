@@ -1,42 +1,49 @@
 //// The recorder used through the client: send, stream_yielder and
 //// start_stream in record, playback and passthrough mode.
 
-import dream_http_client/client
-import dream_http_client/recorder.{
-  directory, mode, request_transformer, response_transformer, start,
+import dream_http_client/client.{
+  ConnectFailed, Header, HttpResponse, RequestError, ResponseError, Unexpected,
+  add_header, await_stream, get_recorder, on_stream_chunk, on_stream_end,
+  on_stream_error, query, start_stream, stream_yielder,
 }
-import dream_http_client/recording
-import dream_http_client/storage
+import dream_http_client/recorder.{
+  Passthrough, Playback, Record, directory, mode, new, request_transformer,
+  response_transformer, start, stop,
+}
+import dream_http_client/recording.{
+  BlockingResponse, Chunk, RecordedRequest, Recording, StreamingResponse,
+}
+import dream_http_client/storage.{load_recordings, save_recording_immediately}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/mailbox
-import fixtures/mock_server
-import fixtures/recorded
+import fixtures/mailbox.{drain, drain_bits}
+import fixtures/mock_server.{closed_port, get}
+import fixtures/recorded.{ok_response, text_request}
 import fixtures/temp_directory
-import fixtures/transformers
+import fixtures/transformers.{scrub_auth_and_body, scrub_cookies_and_body}
 import gleam/bit_array
-import gleam/bytes_tree
-import gleam/erlang/process
-import gleam/list
-import gleam/option.{Some}
-import gleam/result
-import gleam/yielder
+import gleam/bytes_tree.{to_bit_array}
+import gleam/erlang/process.{new_subject, receive}
+import gleam/list.{key_find}
+import gleam/option.{Some, is_some}
+import gleam/result.{all, map_error}
+import gleam/yielder.{to_list}
 
 pub fn tests() -> TestSuite {
   describe("client with a recorder", [
     group("client.send", [
       it("client.recorder sets the recorder of the request", fn() {
         // Arrange
-        let assert Ok(rec) = recorder.new() |> start()
+        let assert Ok(rec) = new() |> start()
 
         // Act
         let value =
-          mock_server.get("/text")
+          get("/text")
           |> client.recorder(rec)
-          |> client.get_recorder
-          |> option.is_some
-        let assert Ok(Nil) = recorder.stop(rec)
+          |> get_recorder
+          |> is_some
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -48,27 +55,27 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_send_playback")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recorded.ok_response("RECORDED"),
+            Recording(
+              request: text_request(),
+              response: ok_response("RECORDED"),
             ),
             "k",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
         let value =
-          mock_server.get("/text")
+          get("/text")
           |> client.recorder(rec)
           |> client.send
           |> result.map(fn(r) { #(r.status, r.body) })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -80,14 +87,11 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_send_playback_error")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recording.RecordedRequest(
-                ..recorded.text_request(),
-                path: "/status/404",
-              ),
-              response: recording.BlockingResponse(
+            Recording(
+              request: RecordedRequest(..text_request(), path: "/status/404"),
+              response: BlockingResponse(
                 status: 404,
                 headers: [#("x-recorded", "yes")],
                 body: <<"MODIFIED_CONTENT">>,
@@ -96,23 +100,23 @@ pub fn tests() -> TestSuite {
             "k",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
         let value =
-          mock_server.get("/status/404")
+          get("/status/404")
           |> client.recorder(rec)
           |> client.send
-          |> result.map_error(fn(error) {
+          |> map_error(fn(error) {
             case error {
-              client.ResponseError(response) -> Ok(response)
-              client.RequestError(transport) -> Error(transport)
+              ResponseError(response) -> Ok(response)
+              RequestError(transport) -> Error(transport)
             }
           })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -120,9 +124,9 @@ pub fn tests() -> TestSuite {
         |> be_equal(
           Error(
             Ok(
-              client.HttpResponse(
+              HttpResponse(
                 status: 404,
-                headers: [client.Header("x-recorded", "yes")],
+                headers: [Header("x-recorded", "yes")],
                 body: <<"MODIFIED_CONTENT">>,
               ),
             ),
@@ -136,11 +140,11 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_send_playback_headers")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recording.BlockingResponse(
+            Recording(
+              request: text_request(),
+              response: BlockingResponse(
                 status: 201,
                 headers: [#("x-recorded", "yes")],
                 body: <<"made">>,
@@ -149,24 +153,23 @@ pub fn tests() -> TestSuite {
             "k",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
-        let value =
-          mock_server.get("/text") |> client.recorder(rec) |> client.send
-        let assert Ok(Nil) = recorder.stop(rec)
+        let value = get("/text") |> client.recorder(rec) |> client.send
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
         |> should
         |> be_equal(
           Ok(
-            client.HttpResponse(
+            HttpResponse(
               status: 201,
-              headers: [client.Header("x-recorded", "yes")],
+              headers: [Header("x-recorded", "yes")],
               body: <<"made">>,
             ),
           ),
@@ -179,38 +182,33 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_send_streaming")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recording.StreamingResponse(
-                status: 200,
-                headers: [],
-                chunks: [
-                  recording.Chunk(data: <<"one ">>, delay_ms: 0),
-                  recording.Chunk(data: <<"two">>, delay_ms: 5),
-                ],
-              ),
+            Recording(
+              request: text_request(),
+              response: StreamingResponse(status: 200, headers: [], chunks: [
+                Chunk(data: <<"one ">>, delay_ms: 0),
+                Chunk(data: <<"two">>, delay_ms: 5),
+              ]),
             ),
             "k",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
-        let value =
-          mock_server.get("/text") |> client.recorder(rec) |> client.send
-        let assert Ok(Nil) = recorder.stop(rec)
+        let value = get("/text") |> client.recorder(rec) |> client.send
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
         |> should
         |> be_equal(
           Error(
-            client.RequestError(client.Unexpected(
+            RequestError(Unexpected(
               "Recording contains streaming response, use stream_yielder() instead",
             )),
           ),
@@ -221,40 +219,33 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_send_ambiguous")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recorded.ok_response("one"),
-            ),
+            Recording(request: text_request(), response: ok_response("one")),
             "first",
           )
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recorded.ok_response("two"),
-            ),
+            Recording(request: text_request(), response: ok_response("two")),
             "second",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
-        let value =
-          mock_server.get("/text") |> client.recorder(rec) |> client.send
-        let assert Ok(Nil) = recorder.stop(rec)
+        let value = get("/text") |> client.recorder(rec) |> client.send
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
         |> should
         |> be_equal(
           Error(
-            client.RequestError(client.Unexpected(
+            RequestError(Unexpected(
               "Ambiguous recording match for key: GEThttp://localhost:9876/text (2 recordings)",
             )),
           ),
@@ -263,15 +254,15 @@ pub fn tests() -> TestSuite {
       }),
       it("sends a real request in passthrough mode", fn() {
         // Arrange
-        let assert Ok(rec) = recorder.new() |> start()
+        let assert Ok(rec) = new() |> start()
 
         // Act
         let value =
-          mock_server.get("/text")
+          get("/text")
           |> client.recorder(rec)
           |> client.send
           |> result.map(fn(r) { #(r.status, r.body) })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -281,44 +272,41 @@ pub fn tests() -> TestSuite {
       }),
       it("returns the transport error with a recorder", fn() {
         // Arrange
-        let assert Ok(rec) = recorder.new() |> start()
+        let assert Ok(rec) = new() |> start()
 
         // Act
         let value =
-          mock_server.closed_port("/text")
+          closed_port("/text")
           |> client.recorder(rec)
           |> client.send
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
         |> should
-        |> be_equal(
-          Error(client.RequestError(client.ConnectFailed("Connection refused"))),
-        )
+        |> be_equal(Error(RequestError(ConnectFailed("Connection refused"))))
         |> or_fail_with("A refused connection should be ConnectFailed")
       }),
       it("returns the real response in record mode", fn() {
         // Arrange
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(temp_directory.path("rc_send_record_response"))
-          |> mode(recorder.Record)
+          |> mode(Record)
           |> start()
 
         // Act
         let value =
-          mock_server.get("/status/418")
+          get("/status/418")
           |> client.recorder(rec)
           |> client.send
-          |> result.map_error(fn(error) {
+          |> map_error(fn(error) {
             case error {
-              client.ResponseError(response) ->
-                Ok(#(response.status, response.body))
-              client.RequestError(transport) -> Error(transport)
+              ResponseError(response) -> Ok(#(response.status, response.body))
+              RequestError(transport) -> Error(transport)
             }
           })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -329,26 +317,18 @@ pub fn tests() -> TestSuite {
       it("saves the status and body in record mode", fn() {
         // Arrange
         let path = temp_directory.path("rc_send_record_saves")
-        let assert Ok(rec) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
+        let assert Ok(rec) = new() |> directory(path) |> mode(Record) |> start()
 
         // Act
-        let _sent =
-          mock_server.get("/status/418") |> client.recorder(rec) |> client.send
-        let assert Ok(Nil) = recorder.stop(rec)
+        let _sent = get("/status/418") |> client.recorder(rec) |> client.send
+        let assert Ok(Nil) = stop(rec)
         let value =
-          storage.load_recordings(path)
+          load_recordings(path)
           |> result.map(
             list.map(_, fn(entry) {
               case entry.response {
-                recording.BlockingResponse(status, _headers, body) -> #(
-                  status,
-                  body,
-                )
-                recording.StreamingResponse(status, _headers, _chunks) -> #(
-                  status,
-                  <<>>,
-                )
+                BlockingResponse(status, _headers, body) -> #(status, body)
+                StreamingResponse(status, _headers, _chunks) -> #(status, <<>>)
               }
             }),
           )
@@ -362,22 +342,20 @@ pub fn tests() -> TestSuite {
       it("saves the response headers in record mode", fn() {
         // Arrange
         let path = temp_directory.path("rc_send_record_headers")
-        let assert Ok(rec) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
+        let assert Ok(rec) = new() |> directory(path) |> mode(Record) |> start()
 
         // Act
-        let _sent =
-          mock_server.get("/status/418") |> client.recorder(rec) |> client.send
-        let assert Ok(Nil) = recorder.stop(rec)
+        let _sent = get("/status/418") |> client.recorder(rec) |> client.send
+        let assert Ok(Nil) = stop(rec)
         let value =
-          storage.load_recordings(path)
+          load_recordings(path)
           |> result.map(
             list.map(_, fn(entry) {
               case entry.response {
-                recording.BlockingResponse(_status, headers, _body) ->
-                  list.key_find(headers, "content-type")
-                recording.StreamingResponse(_status, headers, _chunks) ->
-                  list.key_find(headers, "content-type")
+                BlockingResponse(_status, headers, _body) ->
+                  key_find(headers, "content-type")
+                StreamingResponse(_status, headers, _chunks) ->
+                  key_find(headers, "content-type")
               }
             }),
           )
@@ -392,26 +370,26 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_send_response_transformer")
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Record)
-          |> response_transformer(transformers.scrub_cookies_and_body)
+          |> mode(Record)
+          |> response_transformer(scrub_cookies_and_body)
           |> start()
 
         // Act
         let sent =
-          mock_server.get("/text")
+          get("/text")
           |> client.recorder(rec)
           |> client.send
           |> result.map(fn(r) { #(r.status, r.body) })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
         let saved_body =
-          storage.load_recordings(path)
+          load_recordings(path)
           |> result.map(
             list.map(_, fn(entry) {
               case entry.response {
-                recording.BlockingResponse(_status, _headers, body) -> body
-                recording.StreamingResponse(_status, _headers, _chunks) -> <<
+                BlockingResponse(_status, _headers, body) -> body
+                StreamingResponse(_status, _headers, _chunks) -> <<
                   "stream",
                 >>
               }
@@ -431,32 +409,32 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_send_request_transformer")
         let assert Ok(writer) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Record)
-          |> request_transformer(transformers.scrub_auth_and_body)
+          |> mode(Record)
+          |> request_transformer(scrub_auth_and_body)
           |> start()
         let assert Ok(_sent) =
-          mock_server.get("/text")
-          |> client.add_header("Authorization", "Bearer secret")
+          get("/text")
+          |> add_header("Authorization", "Bearer secret")
           |> client.recorder(writer)
           |> client.send
-        let assert Ok(Nil) = recorder.stop(writer)
+        let assert Ok(Nil) = stop(writer)
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
-          |> request_transformer(transformers.scrub_auth_and_body)
+          |> mode(Playback)
+          |> request_transformer(scrub_auth_and_body)
           |> start()
 
         // Act
         let value =
-          mock_server.get("/text")
-          |> client.add_header("Authorization", "Bearer other")
+          get("/text")
+          |> add_header("Authorization", "Bearer other")
           |> client.recorder(rec)
           |> client.send
           |> result.map(fn(r) { #(r.status, r.body) })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -467,18 +445,18 @@ pub fn tests() -> TestSuite {
       it("plays back the committed fixture", fn() {
         // Arrange
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory("test/fixtures/recordings")
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
         let value =
-          mock_server.get("/text")
+          get("/text")
           |> client.recorder(rec)
           |> client.send
           |> result.map(fn(r) { #(r.status, r.body) })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -492,37 +470,31 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_yield_playback")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recording.StreamingResponse(
-                status: 200,
-                headers: [],
-                chunks: [
-                  recording.Chunk(data: <<"one ">>, delay_ms: 0),
-                  recording.Chunk(data: <<"two">>, delay_ms: 5),
-                ],
-              ),
+            Recording(
+              request: text_request(),
+              response: StreamingResponse(status: 200, headers: [], chunks: [
+                Chunk(data: <<"one ">>, delay_ms: 0),
+                Chunk(data: <<"two">>, delay_ms: 5),
+              ]),
             ),
             "k",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
-        let request = mock_server.get("/text") |> client.recorder(rec)
+        let request = get("/text") |> client.recorder(rec)
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
-        let assert Ok(Nil) = recorder.stop(rec)
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> result.map(fn(chunks) { bytes_tree.concat(chunks) |> to_bit_array })
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -534,27 +506,27 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_yield_blocking")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recorded.ok_response("RECORDED"),
+            Recording(
+              request: text_request(),
+              response: ok_response("RECORDED"),
             ),
             "k",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
-        let request = mock_server.get("/text") |> client.recorder(rec)
+        let request = get("/text") |> client.recorder(rec)
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> list.map(result.map(_, bytes_tree.to_bit_array))
-        let assert Ok(Nil) = recorder.stop(rec)
+          stream_yielder(request)
+          |> to_list
+          |> list.map(result.map(_, to_bit_array))
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -565,21 +537,19 @@ pub fn tests() -> TestSuite {
       it("streams from the server in passthrough mode", fn() {
         // Arrange
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(temp_directory.path("rc_yield_miss"))
-          |> mode(recorder.Passthrough)
+          |> mode(Passthrough)
           |> start()
 
         // Act
-        let request = mock_server.get("/stream/fast") |> client.recorder(rec)
+        let request = get("/stream/fast") |> client.recorder(rec)
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
-        let assert Ok(Nil) = recorder.stop(rec)
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> result.map(fn(chunks) { bytes_tree.concat(chunks) |> to_bit_array })
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -595,29 +565,25 @@ pub fn tests() -> TestSuite {
       it("records a real stream", fn() {
         // Arrange
         let path = temp_directory.path("rc_yield_records")
-        let assert Ok(rec) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
+        let assert Ok(rec) = new() |> directory(path) |> mode(Record) |> start()
 
         // Act
         let _chunks =
-          mock_server.get("/stream/fast")
+          get("/stream/fast")
           |> client.recorder(rec)
-          |> client.stream_yielder
-          |> yielder.to_list
-        let assert Ok(Nil) = recorder.stop(rec)
+          |> stream_yielder
+          |> to_list
+        let assert Ok(Nil) = stop(rec)
         let value =
-          storage.load_recordings(path)
+          load_recordings(path)
           |> result.map(
             list.map(_, fn(entry) {
               case entry.response {
-                recording.StreamingResponse(status, _headers, chunks) -> #(
+                StreamingResponse(status, _headers, chunks) -> #(
                   status,
                   list.map(chunks, fn(chunk) { chunk.data }) |> bit_array.concat,
                 )
-                recording.BlockingResponse(status, _headers, _body) -> #(
-                  status,
-                  <<>>,
-                )
+                BlockingResponse(status, _headers, _body) -> #(status, <<>>)
               }
             }),
           )
@@ -639,29 +605,27 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_yield_round_trip")
         let assert Ok(writer) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
+          new() |> directory(path) |> mode(Record) |> start()
         let _chunks =
-          mock_server.get("/stream/fast")
+          get("/stream/fast")
           |> client.recorder(writer)
-          |> client.stream_yielder
-          |> yielder.to_list
-        let assert Ok(Nil) = recorder.stop(writer)
+          |> stream_yielder
+          |> to_list
+        let assert Ok(Nil) = stop(writer)
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
-        let request = mock_server.get("/stream/fast") |> client.recorder(rec)
+        let request = get("/stream/fast") |> client.recorder(rec)
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
-        let assert Ok(Nil) = recorder.stop(rec)
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> result.map(fn(chunks) { bytes_tree.concat(chunks) |> to_bit_array })
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -680,40 +644,36 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_start_playback")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recording.StreamingResponse(
-                status: 200,
-                headers: [],
-                chunks: [
-                  recording.Chunk(data: <<"one ">>, delay_ms: 0),
-                  recording.Chunk(data: <<"two">>, delay_ms: 5),
-                ],
-              ),
+            Recording(
+              request: text_request(),
+              response: StreamingResponse(status: 200, headers: [], chunks: [
+                Chunk(data: <<"one ">>, delay_ms: 0),
+                Chunk(data: <<"two">>, delay_ms: 5),
+              ]),
             ),
             "k",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/text")
+          get("/text")
           |> client.recorder(rec)
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let end = process.receive(ended, 10_000)
-        let value = #(end, mailbox.drain_bits(chunks))
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(_handle) = start_stream(request)
+        let end = receive(ended, 10_000)
+        let value = #(end, drain_bits(chunks))
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -725,33 +685,33 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_start_blocking")
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             path,
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recorded.ok_response("RECORDED"),
+            Recording(
+              request: text_request(),
+              response: ok_response("RECORDED"),
             ),
             "k",
           )
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/text")
+          get("/text")
           |> client.recorder(rec)
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let end = process.receive(ended, 10_000)
-        let value = #(end, mailbox.drain_bits(chunks))
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(_handle) = start_stream(request)
+        let end = receive(ended, 10_000)
+        let value = #(end, drain_bits(chunks))
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -762,24 +722,24 @@ pub fn tests() -> TestSuite {
       it("streams from the server in passthrough mode", fn() {
         // Arrange
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(temp_directory.path("rc_start_miss"))
-          |> mode(recorder.Passthrough)
+          |> mode(Passthrough)
           |> start()
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/stream/fast")
+          get("/stream/fast")
           |> client.recorder(rec)
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let end = process.receive(ended, 10_000)
-        let value = #(end, mailbox.drain_bits(chunks))
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(_handle) = start_stream(request)
+        let end = receive(ended, 10_000)
+        let value = #(end, drain_bits(chunks))
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value
@@ -795,36 +755,32 @@ pub fn tests() -> TestSuite {
       it("records a real stream", fn() {
         // Arrange
         let path = temp_directory.path("rc_start_records")
-        let assert Ok(rec) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let assert Ok(rec) = new() |> directory(path) |> mode(Record) |> start()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/stream/fast")
+          get("/stream/fast")
           |> client.recorder(rec)
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-          |> client.on_stream_error(fn(_failure) { process.send(ended, False) })
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, True) })
+          |> on_stream_error(fn(_failure) { process.send(ended, False) })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let assert Ok(True) = process.receive(ended, 10_000)
-        let _chunks = mailbox.drain(chunks)
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(_handle) = start_stream(request)
+        let assert Ok(True) = receive(ended, 10_000)
+        let _chunks = drain(chunks)
+        let assert Ok(Nil) = stop(rec)
         let value =
-          storage.load_recordings(path)
+          load_recordings(path)
           |> result.map(
             list.map(_, fn(entry) {
               case entry.response {
-                recording.StreamingResponse(status, _headers, recorded_chunks) -> #(
+                StreamingResponse(status, _headers, recorded_chunks) -> #(
                   status,
                   list.map(recorded_chunks, fn(chunk) { chunk.data })
                     |> bit_array.concat,
                 )
-                recording.BlockingResponse(status, _headers, _body) -> #(
-                  status,
-                  <<>>,
-                )
+                BlockingResponse(status, _headers, _body) -> #(status, <<>>)
               }
             }),
           )
@@ -846,7 +802,7 @@ pub fn tests() -> TestSuite {
     group("query strings", [
       it("send passes the query string", fn() {
         // Arrange
-        let request = mock_server.get("/get") |> client.query("page=1&limit=10")
+        let request = get("/get") |> query("page=1&limit=10")
 
         // Act
         let value =
@@ -866,7 +822,7 @@ pub fn tests() -> TestSuite {
       }),
       it("send with no query sends an empty query", fn() {
         // Arrange
-        let request = mock_server.get("/get")
+        let request = get("/get")
 
         // Act
         let value =
@@ -887,8 +843,8 @@ pub fn tests() -> TestSuite {
       it("send passes encoded characters as they are", fn() {
         // Arrange
         let request =
-          mock_server.get("/get")
-          |> client.query("name=hello%20world&tag=a%26b&eq=1%3D1")
+          get("/get")
+          |> query("name=hello%20world&tag=a%26b&eq=1%3D1")
 
         // Act
         let value =
@@ -908,7 +864,7 @@ pub fn tests() -> TestSuite {
       }),
       it("send with an empty query sends an empty query", fn() {
         // Arrange
-        let request = mock_server.get("/get") |> client.query("")
+        let request = get("/get") |> query("")
 
         // Act
         let value =
@@ -928,16 +884,14 @@ pub fn tests() -> TestSuite {
       }),
       it("stream_yielder passes the query string", fn() {
         // Arrange
-        let request = mock_server.get("/get") |> client.query("format=json")
+        let request = get("/get") |> query("format=json")
 
         // Act
         let value =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> result.map(fn(chunks) { bytes_tree.concat(chunks) |> to_bit_array })
 
         // Assert
         value
@@ -951,16 +905,16 @@ pub fn tests() -> TestSuite {
       }),
       it("start_stream passes the query string", fn() {
         // Arrange
-        let chunks = process.new_subject()
+        let chunks = new_subject()
         let request =
-          mock_server.get("/get")
-          |> client.query("stream_key=abc")
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
+          get("/get")
+          |> query("stream_key=abc")
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
 
         // Act
-        let assert Ok(handle) = client.start_stream(request)
-        client.await_stream(handle)
-        let value = mailbox.drain_bits(chunks)
+        let assert Ok(handle) = start_stream(request)
+        await_stream(handle)
+        let value = drain_bits(chunks)
 
         // Assert
         value
@@ -973,18 +927,17 @@ pub fn tests() -> TestSuite {
       it("record mode saves the query", fn() {
         // Arrange
         let path = temp_directory.path("rc_query_record")
-        let assert Ok(rec) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
+        let assert Ok(rec) = new() |> directory(path) |> mode(Record) |> start()
 
         // Act
         let _sent =
-          mock_server.get("/get")
-          |> client.query("search=hello")
+          get("/get")
+          |> query("search=hello")
           |> client.recorder(rec)
           |> client.send
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
         let value =
-          storage.load_recordings(path)
+          load_recordings(path)
           |> result.map(list.map(_, fn(entry) { entry.request.query }))
 
         // Assert
@@ -997,27 +950,27 @@ pub fn tests() -> TestSuite {
         // Arrange
         let path = temp_directory.path("rc_query_playback")
         let assert Ok(writer) =
-          recorder.new() |> directory(path) |> mode(recorder.Record) |> start()
+          new() |> directory(path) |> mode(Record) |> start()
         let assert Ok(_sent) =
-          mock_server.get("/get")
-          |> client.query("id=42")
+          get("/get")
+          |> query("id=42")
           |> client.recorder(writer)
           |> client.send
-        let assert Ok(Nil) = recorder.stop(writer)
+        let assert Ok(Nil) = stop(writer)
         let assert Ok(rec) =
-          recorder.new()
+          new()
           |> directory(path)
-          |> mode(recorder.Playback)
+          |> mode(Playback)
           |> start()
 
         // Act
         let value =
-          mock_server.get("/get")
-          |> client.query("id=42")
+          get("/get")
+          |> query("id=42")
           |> client.recorder(rec)
           |> client.send
           |> result.map(fn(r) { #(r.status, r.body) })
-        let assert Ok(Nil) = recorder.stop(rec)
+        let assert Ok(Nil) = stop(rec)
 
         // Assert
         value

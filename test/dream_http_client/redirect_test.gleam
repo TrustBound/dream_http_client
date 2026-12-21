@@ -4,29 +4,31 @@
 //// endpoints. Gun does not auto-redirect natively, so the shim implements
 //// redirect following for 301, 302, 303, 307, and 308 status codes.
 
-import dream_http_client/client
+import dream_http_client/client.{
+  auto_redirect, on_stream_chunk, on_stream_end, start_stream, stream_yielder,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/mailbox
-import fixtures/mock_server
-import gleam/bytes_tree
-import gleam/erlang/process
-import gleam/list
-import gleam/result
-import gleam/string
-import gleam/yielder
+import fixtures/mailbox.{drain_bits}
+import fixtures/mock_server.{get}
+import gleam/bytes_tree.{concat, to_bit_array}
+import gleam/erlang/process.{new_subject, receive}
+import gleam/list.{find}
+import gleam/result.{all, map}
+import gleam/string.{lowercase}
+import gleam/yielder.{to_list}
 
 pub fn tests() -> TestSuite {
   describe("auto redirect", [
     group("client.send", [
       it("follows a 301 to /text", fn() {
         // Arrange
-        let request = mock_server.get("/redirect/301")
+        let request = get("/redirect/301")
 
         // Act
         let response =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+          client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         response
@@ -36,11 +38,11 @@ pub fn tests() -> TestSuite {
       }),
       it("follows a 302 to /text", fn() {
         // Arrange
-        let request = mock_server.get("/redirect/302")
+        let request = get("/redirect/302")
 
         // Act
         let response =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+          client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         response
@@ -50,11 +52,11 @@ pub fn tests() -> TestSuite {
       }),
       it("follows a 303 to /text", fn() {
         // Arrange
-        let request = mock_server.get("/redirect/303")
+        let request = get("/redirect/303")
 
         // Act
         let response =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+          client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         response
@@ -64,11 +66,11 @@ pub fn tests() -> TestSuite {
       }),
       it("follows a 307 to /text", fn() {
         // Arrange
-        let request = mock_server.get("/redirect/307")
+        let request = get("/redirect/307")
 
         // Act
         let response =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+          client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         response
@@ -78,11 +80,11 @@ pub fn tests() -> TestSuite {
       }),
       it("follows a 308 to /text", fn() {
         // Arrange
-        let request = mock_server.get("/redirect/308")
+        let request = get("/redirect/308")
 
         // Act
         let response =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+          client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         response
@@ -92,19 +94,16 @@ pub fn tests() -> TestSuite {
       }),
       it("returns the 3xx response when auto_redirect is False", fn() {
         // Arrange
-        let request =
-          mock_server.get("/redirect/301") |> client.auto_redirect(False)
+        let request = get("/redirect/301") |> auto_redirect(False)
 
         // Act
         let response =
           client.send(request)
-          |> result.map(fn(r) {
+          |> map(fn(r) {
             #(
               r.status,
-              list.find(r.headers, fn(h) {
-                string.lowercase(h.name) == "location"
-              })
-                |> result.map(fn(h) { h.value }),
+              find(r.headers, fn(h) { lowercase(h.name) == "location" })
+                |> map(fn(h) { h.value }),
             )
           })
 
@@ -116,11 +115,11 @@ pub fn tests() -> TestSuite {
       }),
       it("follows a chain of two redirects", fn() {
         // Arrange
-        let request = mock_server.get("/redirect/chain")
+        let request = get("/redirect/chain")
 
         // Act
         let response =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+          client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         response
@@ -130,11 +129,11 @@ pub fn tests() -> TestSuite {
       }),
       it("follows an absolute Location URL", fn() {
         // Arrange
-        let request = mock_server.get("/redirect/absolute")
+        let request = get("/redirect/absolute")
 
         // Act
         let response =
-          client.send(request) |> result.map(fn(r) { #(r.status, r.body) })
+          client.send(request) |> map(fn(r) { #(r.status, r.body) })
 
         // Assert
         response
@@ -146,16 +145,14 @@ pub fn tests() -> TestSuite {
     group("client.stream_yielder", [
       it("follows a 301 to /text", fn() {
         // Arrange
-        let request = mock_server.get("/redirect/301")
+        let request = get("/redirect/301")
 
         // Act
         let body =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         body
@@ -165,16 +162,14 @@ pub fn tests() -> TestSuite {
       }),
       it("follows a chain of two redirects", fn() {
         // Arrange
-        let request = mock_server.get("/redirect/chain")
+        let request = get("/redirect/chain")
 
         // Act
         let body =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         body
@@ -186,17 +181,17 @@ pub fn tests() -> TestSuite {
     group("client.start_stream", [
       it("follows a 301 to /text", fn() {
         // Arrange
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/redirect/301")
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, Nil) })
-        let assert Ok(_handle) = client.start_stream(request)
+          get("/redirect/301")
+          |> on_stream_chunk(fn(data) { process.send(chunks, data) })
+          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
+        let assert Ok(_handle) = start_stream(request)
 
         // Act
-        let end = process.receive(ended, 10_000)
-        let body = mailbox.drain_bits(chunks)
+        let end = receive(ended, 10_000)
+        let body = drain_bits(chunks)
 
         // Assert
         #(end, body)

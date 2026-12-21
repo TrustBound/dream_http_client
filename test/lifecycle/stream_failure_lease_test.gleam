@@ -5,14 +5,14 @@
 //// suites hold leases while they run, so the test entry point runs this
 //// suite last, one test at a time.
 
-import dream_http_client/client
+import dream_http_client/client.{type ClientRequest, stream_yielder, timeout}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/application.{lease_count, restart_application}
-import fixtures/mock_server
-import gleam/list
-import gleam/yielder
+import fixtures/mock_server.{closed_port, get}
+import gleam/list.{length}
+import gleam/yielder.{take, to_list}
 
 pub fn tests() -> TestSuite {
   describe("stream_yielder leases after an error", [
@@ -22,7 +22,7 @@ pub fn tests() -> TestSuite {
 
       // Act
       let first =
-        client.stream_yielder(mock_server.get("/stream/slow"))
+        stream_yielder(get("/stream/slow"))
         |> yielder.first
       let count = lease_count()
 
@@ -37,7 +37,7 @@ pub fn tests() -> TestSuite {
       restart_application()
 
       // Act
-      let count = lease_count_after(mock_server.get("/stream/drop"))
+      let count = lease_count_after(get("/stream/drop"))
 
       // Assert
       count
@@ -48,7 +48,7 @@ pub fn tests() -> TestSuite {
     it("gives the lease back after a stream that times out", fn() {
       // Arrange
       restart_application()
-      let request = mock_server.get("/stream/slow") |> client.timeout(300)
+      let request = get("/stream/slow") |> timeout(300)
 
       // Act
       let count = lease_count_after(request)
@@ -64,7 +64,7 @@ pub fn tests() -> TestSuite {
       restart_application()
 
       // Act
-      let count = lease_count_after(mock_server.get("/stream/error"))
+      let count = lease_count_after(get("/stream/error"))
 
       // Assert
       count
@@ -77,7 +77,7 @@ pub fn tests() -> TestSuite {
       restart_application()
 
       // Act
-      let count = lease_count_after(mock_server.closed_port("/"))
+      let count = lease_count_after(closed_port("/"))
 
       // Assert
       count
@@ -90,12 +90,12 @@ pub fn tests() -> TestSuite {
 
 // Reads at most five items of the yielder of `request`, then returns the
 // number of items and the number of leases in the pool.
-fn lease_count_after(request: client.ClientRequest) -> #(Int, Int) {
+fn lease_count_after(request: ClientRequest) -> #(Int, Int) {
   let items =
-    client.stream_yielder(request)
-    |> yielder.take(5)
-    |> yielder.to_list
-  #(list.length(items), lease_count())
+    stream_yielder(request)
+    |> take(5)
+    |> to_list
+  #(length(items), lease_count())
 }
 
 fn result_is_ok(item: Result(Result(a, b), Nil)) -> Bool {

@@ -37,17 +37,16 @@ import gleam/string.{compare, join, uppercase}
 ///
 /// ## Example
 ///
-/// ### Key on method and URL <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_matching_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Key on method and URL <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_matching_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
-/// import dream_http_client/recorder.{key}
+/// import dream_http_client/matching.{request_key}
+/// import dream_http_client/recorder.{type RecorderBuilder, key, new}
 ///
-/// pub fn method_and_url_builder() -> recorder.RecorderBuilder {
-///   let key_fn =
-///     matching.request_key(method: True, url: True, headers: False, body: False)
+/// pub fn method_and_url_builder() -> RecorderBuilder {
+///   let key_fn = request_key(method: True, url: True, headers: False, body: False)
 ///
-///   recorder.new() |> key(key_fn)
+///   new() |> key(key_fn)
 /// }
 /// ```
 pub type MatchKey =
@@ -72,39 +71,38 @@ pub type MatchKey =
 ///
 /// ## Example
 ///
-/// ### Key without the Authorization header <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_matching_scrubbed_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Key without the Authorization header <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_matching_scrubbed_key.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
+/// import dream_http_client/matching.{request_key}
 /// import dream_http_client/recorder.{
-///   directory, key, mode, request_transformer, start,
+///   Record, directory, is_record_mode, key, mode, new, request_transformer, start,
 /// }
-/// import dream_http_client/recording
-/// import gleam/list
-/// import gleam/result
-///
-/// // Drop Authorization before keying and before writing to disk.
-/// fn drop_auth(request: recording.RecordedRequest) -> recording.RecordedRequest {
-///   let headers =
-///     request.headers
-///     |> list.filter(fn(header) { header.0 != "Authorization" })
-///   recording.RecordedRequest(..request, headers: headers)
-/// }
+/// import dream_http_client/recording.{type RecordedRequest, RecordedRequest}
+/// import gleam/list.{filter}
+/// import gleam/result.{map}
 ///
 /// pub fn start_scrubbed(mocks_directory: String) -> Result(Bool, String) {
 ///   // Build a key that ignores headers and body.
-///   let key_fn =
-///     matching.request_key(method: True, url: True, headers: False, body: False)
+///   let key_fn = request_key(method: True, url: True, headers: False, body: False)
 ///
-///   use rec <- result.map(
-///     recorder.new()
-///     |> mode(recorder.Record)
+///   use rec <- map(
+///     new()
+///     |> mode(Record)
 ///     |> directory(mocks_directory)
 ///     |> key(key_fn)
 ///     |> request_transformer(drop_auth)
 ///     |> start(),
 ///   )
-///   recorder.is_record_mode(rec)
+///   is_record_mode(rec)
+/// }
+///
+/// // Drop Authorization before keying and before writing to disk.
+/// fn drop_auth(request: RecordedRequest) -> RecordedRequest {
+///   let headers =
+///     request.headers
+///     |> filter(fn(header) { header.0 != "Authorization" })
+///   RecordedRequest(..request, headers: headers)
 /// }
 /// ```
 pub fn request_key(

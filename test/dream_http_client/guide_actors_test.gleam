@@ -8,13 +8,13 @@
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/mock_server
-import fixtures/output_file
+import fixtures/mock_server.{closed_port, get}
+import fixtures/output_file.{read}
 import gleam/bool
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Subject, sleep}
 import gleam/int
 import gleam/option.{Some}
-import gleam/string
+import gleam/string.{inspect}
 import snippets/guide_actors_tracker.{
   type Message, type Progress, Progress, cancel, progress, start_tracker,
 }
@@ -23,7 +23,7 @@ pub fn tests() -> TestSuite {
   describe("streaming to actors guide", [
     it("step 3: the tracker answers before the stream ends", fn() {
       // Arrange
-      let assert Ok(tracker) = start_tracker(mock_server.get("/stream/slow"))
+      let assert Ok(tracker) = start_tracker(get("/stream/slow"))
 
       // Act
       let first = progress(tracker)
@@ -32,12 +32,12 @@ pub fn tests() -> TestSuite {
       // Assert
       output_file.lines([shown(first)])
       |> should
-      |> be_equal(output_file.read("guide_actors_progress_start"))
+      |> be_equal(read("guide_actors_progress_start"))
       |> or_fail_with("The tracker should answer at once")
     }),
     it("step 2: the tracker counts the ten chunks of /stream/fast", fn() {
       // Arrange
-      let assert Ok(tracker) = start_tracker(mock_server.get("/stream/fast"))
+      let assert Ok(tracker) = start_tracker(get("/stream/fast"))
 
       // Act
       let final = await_finished(tracker, 50)
@@ -45,15 +45,13 @@ pub fn tests() -> TestSuite {
       // Assert
       output_file.lines([shown(final)])
       |> should
-      |> be_equal(output_file.read("guide_actors_progress_end"))
+      |> be_equal(read("guide_actors_progress_end"))
       |> or_fail_with("All ten chunks should arrive")
     }),
     it("failures: an error status, and the chunks before a drop", fn() {
       // Arrange
-      let assert Ok(error_tracker) =
-        start_tracker(mock_server.get("/stream/error"))
-      let assert Ok(drop_tracker) =
-        start_tracker(mock_server.get("/stream/drop"))
+      let assert Ok(error_tracker) = start_tracker(get("/stream/error"))
+      let assert Ok(drop_tracker) = start_tracker(get("/stream/drop"))
 
       // Act
       let lines = [
@@ -64,12 +62,12 @@ pub fn tests() -> TestSuite {
       // Assert
       output_file.lines(lines)
       |> should
-      |> be_equal(output_file.read("guide_actors_failures"))
+      |> be_equal(read("guide_actors_failures"))
       |> or_fail_with("A 500 has no chunks, and a drop keeps two")
     }),
     it("failures: a refused connection arrives as a message", fn() {
       // Arrange
-      let assert Ok(tracker) = start_tracker(mock_server.closed_port("/"))
+      let assert Ok(tracker) = start_tracker(closed_port("/"))
 
       // Act
       let final = await_finished(tracker, 50)
@@ -87,18 +85,18 @@ pub fn tests() -> TestSuite {
     }),
     it("step 4: a cancelled stream sends no more chunks", fn() {
       // Arrange
-      let assert Ok(tracker) = start_tracker(mock_server.get("/stream/slow"))
+      let assert Ok(tracker) = start_tracker(get("/stream/slow"))
 
       // Act
       cancel(tracker)
       // The first chunk of /stream/slow comes after 2 seconds
-      process.sleep(2500)
+      sleep(2500)
       let final = progress(tracker)
 
       // Assert
       output_file.lines([shown(final)])
       |> should
-      |> be_equal(output_file.read("guide_actors_cancel"))
+      |> be_equal(read("guide_actors_cancel"))
       |> or_fail_with("No chunk should arrive after the cancel")
     }),
   ])
@@ -109,7 +107,7 @@ fn await_finished(tracker: Subject(Message), attempts: Int) -> Progress {
   case current.finished || attempts <= 1 {
     True -> current
     False -> {
-      process.sleep(100)
+      sleep(100)
       await_finished(tracker, attempts - 1)
     }
   }
@@ -124,6 +122,6 @@ fn shown(progress: Progress) -> String {
   <> ", finished: "
   <> bool.to_string(progress.finished)
   <> ", failure: "
-  <> string.inspect(progress.failure)
+  <> inspect(progress.failure)
   <> ")"
 }

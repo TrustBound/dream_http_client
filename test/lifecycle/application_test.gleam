@@ -4,7 +4,10 @@
 //// again while coverage runs. They change state that every request uses,
 //// so the test entry point runs this suite last, one test at a time.
 
-import dream_http_client/client
+import dream_http_client/client.{
+  LogDebug, LogError, LogNone, configure_transport, idle_timeout, log_level,
+  send, transport_config,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
@@ -12,8 +15,8 @@ import fixtures/application.{
   await_connection_count, client_log_level, restart_application,
   restart_connection_manager, send_unknown_messages,
 }
-import fixtures/mock_server
-import gleam/result
+import fixtures/mock_server.{get}
+import gleam/result.{map}
 
 pub fn tests() -> TestSuite {
   describe("application lifecycle", [
@@ -22,8 +25,7 @@ pub fn tests() -> TestSuite {
       restart_application()
 
       // Act
-      let status =
-        client.send(mock_server.get("/text")) |> result.map(fn(r) { r.status })
+      let status = send(get("/text")) |> map(fn(r) { r.status })
 
       // Assert
       status
@@ -46,13 +48,12 @@ pub fn tests() -> TestSuite {
     }),
     it("sets the debug log level", fn() {
       // Arrange
-      let config =
-        client.transport_config() |> client.log_level(client.LogDebug)
+      let config = transport_config() |> log_level(LogDebug)
 
       // Act
-      client.configure_transport(config)
+      configure_transport(config)
       let level = client_log_level()
-      client.configure_transport(client.transport_config())
+      configure_transport(transport_config())
 
       // Assert
       level
@@ -62,13 +63,12 @@ pub fn tests() -> TestSuite {
     }),
     it("sets the error log level", fn() {
       // Arrange
-      let config =
-        client.transport_config() |> client.log_level(client.LogError)
+      let config = transport_config() |> log_level(LogError)
 
       // Act
-      client.configure_transport(config)
+      configure_transport(config)
       let level = client_log_level()
-      client.configure_transport(client.transport_config())
+      configure_transport(transport_config())
 
       // Assert
       level
@@ -78,12 +78,12 @@ pub fn tests() -> TestSuite {
     }),
     it("turns logging off", fn() {
       // Arrange
-      let config = client.transport_config() |> client.log_level(client.LogNone)
+      let config = transport_config() |> log_level(LogNone)
 
       // Act
-      client.configure_transport(config)
+      configure_transport(config)
       let level = client_log_level()
-      client.configure_transport(client.transport_config())
+      configure_transport(transport_config())
 
       // Assert
       level
@@ -93,12 +93,11 @@ pub fn tests() -> TestSuite {
     }),
     it("serves requests after an unknown cast and message", fn() {
       // Arrange
-      client.configure_transport(client.transport_config())
+      configure_transport(transport_config())
       send_unknown_messages()
 
       // Act
-      let status =
-        client.send(mock_server.get("/text")) |> result.map(fn(r) { r.status })
+      let status = send(get("/text")) |> map(fn(r) { r.status })
 
       // Assert
       status
@@ -108,15 +107,15 @@ pub fn tests() -> TestSuite {
     }),
     it("closes connections that stay idle", fn() {
       // Arrange
-      client.transport_config()
-      |> client.idle_timeout(50)
-      |> client.configure_transport()
+      transport_config()
+      |> idle_timeout(50)
+      |> configure_transport()
       restart_connection_manager()
 
       // Act
-      let _ = client.send(mock_server.get("/text"))
+      let _ = send(get("/text"))
       let count = await_connection_count(0, 3000)
-      client.configure_transport(client.transport_config())
+      configure_transport(transport_config())
       restart_connection_manager()
 
       // Assert

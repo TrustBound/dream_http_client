@@ -1,7 +1,7 @@
-import dream_http_client/recording
+import dream_http_client/recording.{type Chunk, Chunk}
 
-pub fn greeting_chunk() -> recording.Chunk {
-  recording.Chunk(
+pub fn greeting_chunk() -> Chunk {
+  Chunk(
     data: <<"Hello, ":utf8>>,
     // 50ms delay before this chunk
     delay_ms: 50,

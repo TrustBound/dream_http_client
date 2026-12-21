@@ -1,23 +1,27 @@
 //// Tests for start_stream() callback-based API
 
-import dream_http_client/client
+import dream_http_client/client.{
+  type ClientRequest, ConnectFailed, TransportFailure, await_stream,
+  cancel_stream_handle, is_stream_active, on_stream_chunk, on_stream_end,
+  on_stream_error, on_stream_start, start_stream, stream_failure_to_string,
+  timeout,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/mailbox
-import fixtures/mock_server
-import gleam/erlang/process
+import fixtures/mailbox.{drain, drain_bits}
+import fixtures/mock_server.{closed_port, get}
+import gleam/erlang/process.{new_subject, receive, send, sleep}
 
 pub fn tests() -> TestSuite {
   describe("client.start_stream", [
     it("reports a running stream as active", fn() {
       // Arrange
-      let assert Ok(handle) =
-        client.start_stream(mock_server.get("/stream/slow"))
+      let assert Ok(handle) = start_stream(get("/stream/slow"))
 
       // Act
-      let active = client.is_stream_active(handle)
-      client.cancel_stream_handle(handle)
+      let active = is_stream_active(handle)
+      cancel_stream_handle(handle)
 
       // Assert
       active
@@ -27,17 +31,17 @@ pub fn tests() -> TestSuite {
     }),
     it("passes every chunk to on_stream_chunk", fn() {
       // Arrange
-      let chunks = process.new_subject()
-      let ended = process.new_subject()
+      let chunks = new_subject()
+      let ended = new_subject()
       let request =
-        mock_server.get("/stream/fast")
-        |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-        |> client.on_stream_end(fn(_headers) { process.send(ended, Nil) })
-      let assert Ok(_handle) = client.start_stream(request)
+        get("/stream/fast")
+        |> on_stream_chunk(fn(data) { send(chunks, data) })
+        |> on_stream_end(fn(_headers) { send(ended, Nil) })
+      let assert Ok(_handle) = start_stream(request)
 
       // Act
-      let end = process.receive(ended, 10_000)
-      let body = mailbox.drain_bits(chunks)
+      let end = receive(ended, 10_000)
+      let body = drain_bits(chunks)
 
       // Assert
       #(end, body)
@@ -52,14 +56,14 @@ pub fn tests() -> TestSuite {
     }),
     it("calls on_stream_start with the response headers", fn() {
       // Arrange
-      let started = process.new_subject()
+      let started = new_subject()
       let request =
-        mock_server.get("/stream/fast")
-        |> client.on_stream_start(fn(_headers) { process.send(started, True) })
+        get("/stream/fast")
+        |> on_stream_start(fn(_headers) { send(started, True) })
 
       // Act
-      let assert Ok(_handle) = client.start_stream(request)
-      let start = process.receive(started, 5000)
+      let assert Ok(_handle) = start_stream(request)
+      let start = receive(started, 5000)
 
       // Assert
       start
@@ -69,14 +73,14 @@ pub fn tests() -> TestSuite {
     }),
     it("calls on_stream_end when the stream completes", fn() {
       // Arrange
-      let ended = process.new_subject()
+      let ended = new_subject()
       let request =
-        mock_server.get("/stream/fast")
-        |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
+        get("/stream/fast")
+        |> on_stream_end(fn(_headers) { send(ended, True) })
 
       // Act
-      let assert Ok(_handle) = client.start_stream(request)
-      let end = process.receive(ended, 5000)
+      let assert Ok(_handle) = start_stream(request)
+      let end = receive(ended, 5000)
 
       // Assert
       end
@@ -86,48 +90,44 @@ pub fn tests() -> TestSuite {
     }),
     it("calls on_stream_error when the connection is refused", fn() {
       // Arrange
-      let errors = process.new_subject()
+      let errors = new_subject()
       let request =
-        mock_server.closed_port("/")
-        |> client.on_stream_error(fn(failure) { process.send(errors, failure) })
+        closed_port("/")
+        |> on_stream_error(fn(failure) { send(errors, failure) })
 
       // Act
-      let assert Ok(_handle) = client.start_stream(request)
-      let failure = process.receive(errors, 20_000)
+      let assert Ok(_handle) = start_stream(request)
+      let failure = receive(errors, 20_000)
 
       // Assert
       failure
       |> should
-      |> be_equal(
-        Ok(client.TransportFailure(client.ConnectFailed("Connection refused"))),
-      )
+      |> be_equal(Ok(TransportFailure(ConnectFailed("Connection refused"))))
       |> or_fail_with("on_stream_error should get the connection failure")
     }),
     it("await_stream returns after the stream ends", fn() {
       // Arrange
-      let assert Ok(handle) =
-        client.start_stream(mock_server.get("/stream/fast"))
+      let assert Ok(handle) = start_stream(get("/stream/fast"))
 
       // Act
-      client.await_stream(handle)
+      await_stream(handle)
 
       // Assert
-      client.is_stream_active(handle)
+      is_stream_active(handle)
       |> should
       |> be_equal(False)
       |> or_fail_with("The stream should not be active after await_stream")
     }),
     it("cancel_stream_handle stops the stream", fn() {
       // Arrange
-      let assert Ok(handle) =
-        client.start_stream(mock_server.get("/stream/slow"))
+      let assert Ok(handle) = start_stream(get("/stream/slow"))
 
       // Act
-      client.cancel_stream_handle(handle)
-      process.sleep(100)
+      cancel_stream_handle(handle)
+      sleep(100)
 
       // Assert
-      client.is_stream_active(handle)
+      is_stream_active(handle)
       |> should
       |> be_equal(False)
       |> or_fail_with("The stream should not be active after a cancel")
@@ -135,7 +135,7 @@ pub fn tests() -> TestSuite {
     group("a failing stream", [
       it("calls on_stream_error once and no on_stream_end on a drop", fn() {
         // Arrange
-        let request = mock_server.get("/stream/drop")
+        let request = get("/stream/drop")
 
         // Act
         let endings = stream_endings(request)
@@ -148,7 +148,7 @@ pub fn tests() -> TestSuite {
       }),
       it("calls on_stream_error once and no on_stream_end on a 500", fn() {
         // Arrange
-        let request = mock_server.get("/stream/error")
+        let request = get("/stream/error")
 
         // Act
         let endings = stream_endings(request)
@@ -163,7 +163,7 @@ pub fn tests() -> TestSuite {
       }),
       it("calls on_stream_error once and no on_stream_end on a timeout", fn() {
         // Arrange
-        let request = mock_server.get("/stream/slow") |> client.timeout(300)
+        let request = get("/stream/slow") |> timeout(300)
 
         // Act
         let endings = stream_endings(request)
@@ -178,7 +178,7 @@ pub fn tests() -> TestSuite {
         "calls on_stream_error once and no on_stream_end on a refused connection",
         fn() {
           // Arrange
-          let request = mock_server.closed_port("/")
+          let request = closed_port("/")
 
           // Act
           let endings = stream_endings(request)
@@ -196,18 +196,15 @@ pub fn tests() -> TestSuite {
 
 // Runs `request` with start_stream() until the stream process stops, and
 // returns each call of on_stream_end and on_stream_error, oldest first.
-fn stream_endings(request: client.ClientRequest) -> List(String) {
-  let endings = process.new_subject()
+fn stream_endings(request: ClientRequest) -> List(String) {
+  let endings = new_subject()
   let assert Ok(handle) =
     request
-    |> client.on_stream_end(fn(_headers) { process.send(endings, "end") })
-    |> client.on_stream_error(fn(failure) {
-      process.send(
-        endings,
-        "error: " <> client.stream_failure_to_string(failure),
-      )
+    |> on_stream_end(fn(_headers) { send(endings, "end") })
+    |> on_stream_error(fn(failure) {
+      send(endings, "error: " <> stream_failure_to_string(failure))
     })
-    |> client.start_stream()
-  client.await_stream(handle)
-  mailbox.drain(endings)
+    |> start_stream()
+  await_stream(handle)
+  drain(endings)
 }

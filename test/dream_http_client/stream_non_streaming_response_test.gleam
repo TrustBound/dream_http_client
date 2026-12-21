@@ -5,34 +5,38 @@
 //// body), the gun shim detects non-2xx status codes and surfaces them as
 //// errors through the existing error paths.
 
-import dream_http_client/client
+import dream_http_client/client.{
+  HttpFailure, TransportFailure, await_stream, is_stream_active, on_stream_chunk,
+  on_stream_end, on_stream_error, start_stream, stream_failure_to_string,
+  stream_yielder,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/mailbox
-import fixtures/mock_server
-import gleam/bytes_tree
-import gleam/erlang/process
-import gleam/list
-import gleam/result
-import gleam/string
-import gleam/yielder
+import fixtures/mailbox.{drain_bits}
+import fixtures/mock_server.{get}
+import gleam/bytes_tree.{concat, to_bit_array}
+import gleam/erlang/process.{new_subject, receive, send}
+import gleam/list.{find}
+import gleam/result.{all, map, map_error, try}
+import gleam/string.{lowercase}
+import gleam/yielder.{to_list}
 
 pub fn tests() -> TestSuite {
   describe("non-2xx responses while streaming", [
     group("start_stream", [
       it("start_stream passes a 401 to on_stream_error", fn() {
         // Arrange
-        let errors = process.new_subject()
+        let errors = new_subject()
         let request =
-          mock_server.get("/status/401")
-          |> client.on_stream_error(fn(failure) {
-            process.send(errors, client.stream_failure_to_string(failure))
+          get("/status/401")
+          |> on_stream_error(fn(failure) {
+            send(errors, stream_failure_to_string(failure))
           })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let reason = process.receive(errors, 3000)
+        let assert Ok(_handle) = start_stream(request)
+        let reason = receive(errors, 3000)
 
         // Assert
         reason
@@ -42,16 +46,16 @@ pub fn tests() -> TestSuite {
       }),
       it("start_stream passes a 500 to on_stream_error", fn() {
         // Arrange
-        let errors = process.new_subject()
+        let errors = new_subject()
         let request =
-          mock_server.get("/status/500")
-          |> client.on_stream_error(fn(failure) {
-            process.send(errors, client.stream_failure_to_string(failure))
+          get("/status/500")
+          |> on_stream_error(fn(failure) {
+            send(errors, stream_failure_to_string(failure))
           })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let reason = process.receive(errors, 3000)
+        let assert Ok(_handle) = start_stream(request)
+        let reason = receive(errors, 3000)
 
         // Assert
         reason
@@ -61,16 +65,16 @@ pub fn tests() -> TestSuite {
       }),
       it("start_stream passes a 403 to on_stream_error", fn() {
         // Arrange
-        let errors = process.new_subject()
+        let errors = new_subject()
         let request =
-          mock_server.get("/status/403")
-          |> client.on_stream_error(fn(failure) {
-            process.send(errors, client.stream_failure_to_string(failure))
+          get("/status/403")
+          |> on_stream_error(fn(failure) {
+            send(errors, stream_failure_to_string(failure))
           })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let reason = process.receive(errors, 3000)
+        let assert Ok(_handle) = start_stream(request)
+        let reason = receive(errors, 3000)
 
         // Assert
         reason
@@ -80,16 +84,16 @@ pub fn tests() -> TestSuite {
       }),
       it("start_stream passes a 429 to on_stream_error", fn() {
         // Arrange
-        let errors = process.new_subject()
+        let errors = new_subject()
         let request =
-          mock_server.get("/status/429")
-          |> client.on_stream_error(fn(failure) {
-            process.send(errors, client.stream_failure_to_string(failure))
+          get("/status/429")
+          |> on_stream_error(fn(failure) {
+            send(errors, stream_failure_to_string(failure))
           })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
-        let reason = process.receive(errors, 3000)
+        let assert Ok(_handle) = start_stream(request)
+        let reason = receive(errors, 3000)
 
         // Assert
         reason
@@ -99,45 +103,41 @@ pub fn tests() -> TestSuite {
       }),
       it("the stream process ends after the error", fn() {
         // Arrange
-        let errors = process.new_subject()
+        let errors = new_subject()
         let request =
-          mock_server.get("/status/401")
-          |> client.on_stream_error(fn(failure) {
-            process.send(errors, failure)
-          })
-        let assert Ok(handle) = client.start_stream(request)
-        let assert Ok(_failure) = process.receive(errors, 3000)
+          get("/status/401")
+          |> on_stream_error(fn(failure) { send(errors, failure) })
+        let assert Ok(handle) = start_stream(request)
+        let assert Ok(_failure) = receive(errors, 3000)
 
         // Act
-        client.await_stream(handle)
+        await_stream(handle)
 
         // Assert
-        client.is_stream_active(handle)
+        is_stream_active(handle)
         |> should
         |> be_equal(False)
         |> or_fail_with("The stream process should end after the error")
       }),
       it("the HttpFailure carries the response headers", fn() {
         // Arrange
-        let errors = process.new_subject()
+        let errors = new_subject()
         let request =
-          mock_server.get("/status/401")
-          |> client.on_stream_error(fn(failure) {
-            process.send(errors, failure)
-          })
+          get("/status/401")
+          |> on_stream_error(fn(failure) { send(errors, failure) })
 
         // Act
-        let assert Ok(_handle) = client.start_stream(request)
+        let assert Ok(_handle) = start_stream(request)
         let content_type =
-          process.receive(errors, 3000)
-          |> result.try(fn(failure) {
+          receive(errors, 3000)
+          |> try(fn(failure) {
             case failure {
-              client.HttpFailure(response) ->
-                list.find(response.headers, fn(header) {
-                  string.lowercase(header.name) == "content-type"
+              HttpFailure(response) ->
+                find(response.headers, fn(header) {
+                  lowercase(header.name) == "content-type"
                 })
-                |> result.map(fn(header) { header.value })
-              client.TransportFailure(_) -> Error(Nil)
+                |> map(fn(header) { header.value })
+              TransportFailure(_) -> Error(Nil)
             }
           })
 
@@ -149,17 +149,17 @@ pub fn tests() -> TestSuite {
       }),
       it("a 2xx stream still delivers every chunk", fn() {
         // Arrange
-        let chunks = process.new_subject()
-        let ended = process.new_subject()
+        let chunks = new_subject()
+        let ended = new_subject()
         let request =
-          mock_server.get("/stream/fast")
-          |> client.on_stream_chunk(fn(data) { process.send(chunks, data) })
-          |> client.on_stream_end(fn(_headers) { process.send(ended, True) })
-        let assert Ok(_handle) = client.start_stream(request)
+          get("/stream/fast")
+          |> on_stream_chunk(fn(data) { send(chunks, data) })
+          |> on_stream_end(fn(_headers) { send(ended, True) })
+        let assert Ok(_handle) = start_stream(request)
 
         // Act
-        let end = process.receive(ended, 5000)
-        let body = mailbox.drain_bits(chunks)
+        let end = receive(ended, 5000)
+        let body = drain_bits(chunks)
 
         // Assert
         #(end, body)
@@ -176,15 +176,13 @@ pub fn tests() -> TestSuite {
     group("stream_yielder", [
       it("stream_yielder yields a 401 as an error", fn() {
         // Arrange
-        let request = mock_server.get("/status/401")
+        let request = get("/status/401")
 
         // Act
         let first =
-          client.stream_yielder(request)
+          stream_yielder(request)
           |> yielder.first
-          |> result.map(fn(item) {
-            result.map_error(item, client.stream_failure_to_string)
-          })
+          |> map(fn(item) { map_error(item, stream_failure_to_string) })
 
         // Assert
         first
@@ -194,15 +192,13 @@ pub fn tests() -> TestSuite {
       }),
       it("stream_yielder yields a 500 as an error", fn() {
         // Arrange
-        let request = mock_server.get("/status/500")
+        let request = get("/status/500")
 
         // Act
         let first =
-          client.stream_yielder(request)
+          stream_yielder(request)
           |> yielder.first
-          |> result.map(fn(item) {
-            result.map_error(item, client.stream_failure_to_string)
-          })
+          |> map(fn(item) { map_error(item, stream_failure_to_string) })
 
         // Assert
         first
@@ -212,15 +208,13 @@ pub fn tests() -> TestSuite {
       }),
       it("stream_yielder yields a 422 as an error", fn() {
         // Arrange
-        let request = mock_server.get("/status/422")
+        let request = get("/status/422")
 
         // Act
         let first =
-          client.stream_yielder(request)
+          stream_yielder(request)
           |> yielder.first
-          |> result.map(fn(item) {
-            result.map_error(item, client.stream_failure_to_string)
-          })
+          |> map(fn(item) { map_error(item, stream_failure_to_string) })
 
         // Assert
         first
@@ -230,16 +224,14 @@ pub fn tests() -> TestSuite {
       }),
       it("a 2xx stream still yields every chunk", fn() {
         // Arrange
-        let request = mock_server.get("/stream/fast")
+        let request = get("/stream/fast")
 
         // Act
         let body =
-          client.stream_yielder(request)
-          |> yielder.to_list
-          |> result.all
-          |> result.map(fn(chunks) {
-            bytes_tree.concat(chunks) |> bytes_tree.to_bit_array
-          })
+          stream_yielder(request)
+          |> to_list
+          |> all
+          |> map(fn(chunks) { concat(chunks) |> to_bit_array })
 
         // Assert
         body

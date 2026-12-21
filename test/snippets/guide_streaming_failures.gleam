@@ -6,8 +6,8 @@ import dream_http_client/client.{
   type ClientRequest, type StreamFailure, ConnectFailed, HttpFailure, TimedOut,
   TransportFailure, stream_yielder, transport_error_to_string,
 }
-import gleam/bytes_tree.{type BytesTree}
-import gleam/yielder
+import gleam/bytes_tree.{type BytesTree, byte_size}
+import gleam/yielder.{try_fold}
 
 pub type DownloadError {
   /// The server answered with a status that is not 2xx. No chunk came.
@@ -22,7 +22,7 @@ pub type DownloadError {
 
 pub fn count_bytes(request: ClientRequest) -> Result(Int, DownloadError) {
   stream_yielder(request)
-  |> yielder.try_fold(0, add_chunk)
+  |> try_fold(0, add_chunk)
 }
 
 fn add_chunk(
@@ -30,7 +30,7 @@ fn add_chunk(
   chunk_result: Result(BytesTree, StreamFailure),
 ) -> Result(Int, DownloadError) {
   case chunk_result {
-    Ok(chunk) -> Ok(received + bytes_tree.byte_size(chunk))
+    Ok(chunk) -> Ok(received + byte_size(chunk))
     Error(failure) -> Error(describe_failure(failure, received))
   }
 }

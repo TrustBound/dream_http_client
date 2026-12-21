@@ -1,7 +1,9 @@
-import dream_http_client/recorder.{directory, mode}
+import dream_http_client/recorder.{
+  type RecorderBuilder, Playback, directory, mode, new,
+}
 
-pub fn playback_builder() -> recorder.RecorderBuilder {
-  recorder.new()
+pub fn playback_builder() -> RecorderBuilder {
+  new()
   |> directory("mocks/api")
-  |> mode(recorder.Playback)
+  |> mode(Playback)
 }

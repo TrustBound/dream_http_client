@@ -1,29 +1,23 @@
-import dream_http_client/matching
-import dream_http_client/recording
+import dream_http_client/matching.{request_key}
+import dream_http_client/recording.{RecordedRequest}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/recorded
-import gleam/http
+import fixtures/recorded.{text_request}
+import gleam/http.{Other}
 
 pub fn tests() -> TestSuite {
   describe("matching.request_key", [
     it("gives the same key when only the header order differs", fn() {
       // Arrange
-      let key =
-        matching.request_key(
-          method: True,
-          url: True,
-          headers: True,
-          body: False,
-        )
+      let key = request_key(method: True, url: True, headers: True, body: False)
       let first =
-        recording.RecordedRequest(..recorded.text_request(), headers: [
+        RecordedRequest(..text_request(), headers: [
           #("b", "2"),
           #("a", "1"),
         ])
       let second =
-        recording.RecordedRequest(..recorded.text_request(), headers: [
+        RecordedRequest(..text_request(), headers: [
           #("a", "1"),
           #("b", "2"),
         ])
@@ -42,18 +36,9 @@ pub fn tests() -> TestSuite {
       fn() {
         // Arrange
         let key =
-          matching.request_key(
-            method: True,
-            url: True,
-            headers: False,
-            body: False,
-          )
-        let standard = recorded.text_request()
-        let other =
-          recording.RecordedRequest(
-            ..recorded.text_request(),
-            method: http.Other("get"),
-          )
+          request_key(method: True, url: True, headers: False, body: False)
+        let standard = text_request()
+        let other = RecordedRequest(..text_request(), method: Other("get"))
 
         // Act
         let keys = #(key(standard), key(other))

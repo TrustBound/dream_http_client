@@ -5,11 +5,16 @@
 //// the guide shows in a `text` block is a file in `test/outputs/`, and the
 //// tests compare it with the real output.
 
-import dream_http_client/client
-import dream_http_client/matching
-import dream_http_client/recorder
+import dream_http_client/client.{
+  type ClientRequest, type HttpResponse, type SendError, Header, add_header,
+  send,
+}
+import dream_http_client/matching.{request_key}
+import dream_http_client/recorder.{
+  type Recorder, Playback, Record, directory, mode, new, start, stop,
+}
 import dream_http_client/recording.{BlockingResponse, RecordedRequest, Recording}
-import dream_http_client/storage
+import dream_http_client/storage.{load_recordings, save_recording_immediately}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -18,12 +23,12 @@ import fixtures/mock_server
 import fixtures/output_file
 import fixtures/shown
 import fixtures/temp_directory
-import gleam/http
-import gleam/list
+import gleam/http.{Get, Http, Post}
+import gleam/list.{any, map}
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
-import simplifile
+import gleam/string.{contains, inspect, join}
+import simplifile.{read_directory}
 import snippets/guide_matching_body_key.{start_search_recorder}
 import snippets/guide_matching_scrub.{start_scrubbing_recorder}
 
@@ -33,26 +38,16 @@ pub fn tests() -> TestSuite {
       it("the default key and a key with the body", fn() {
         // Arrange
         let default_key =
-          matching.request_key(
-            method: True,
-            url: True,
-            headers: False,
-            body: False,
-          )
+          request_key(method: True, url: True, headers: False, body: False)
         let body_key =
-          matching.request_key(
-            method: True,
-            url: True,
-            headers: False,
-            body: True,
-          )
+          request_key(method: True, url: True, headers: False, body: True)
 
         // Act
         let lines = [
           "request_key(method: True, url: True, headers: False, body: False)   -> "
-            <> string.inspect(default_key(search_request("milk"))),
+            <> inspect(default_key(search_request("milk"))),
           "request_key(method: True, url: True, headers: False, body: True)    -> "
-            <> string.inspect(body_key(search_request("milk"))),
+            <> inspect(body_key(search_request("milk"))),
         ]
 
         // Assert
@@ -67,14 +62,13 @@ pub fn tests() -> TestSuite {
         // Arrange
         let recordings = temp_directory.path("guide_matching_body")
         record_two_searches(recordings)
-        let assert Ok(playback) =
-          start_search_recorder(recorder.Playback, recordings)
+        let assert Ok(playback) = start_search_recorder(Playback, recordings)
 
         // Act
         let lines =
-          list.map(["milk", "eggs"], fn(words) {
+          map(["milk", "eggs"], fn(words) {
             let body = body_text(post_search(words, playback))
-            "search " <> string.inspect(words) <> " -> " <> body
+            "search " <> inspect(words) <> " -> " <> body
           })
 
         // Assert
@@ -88,17 +82,17 @@ pub fn tests() -> TestSuite {
         let recordings = temp_directory.path("guide_matching_ambiguous")
         record_two_searches(recordings)
         let assert Ok(playback) =
-          recorder.new()
-          |> recorder.directory(recordings)
-          |> recorder.mode(recorder.Playback)
-          |> recorder.start()
+          new()
+          |> directory(recordings)
+          |> mode(Playback)
+          |> start()
 
         // Act
         let result =
           post_search("eggs", playback) |> result.map(fn(r) { r.status })
 
         // Assert
-        output_file.lines([string.inspect(result)])
+        output_file.lines([inspect(result)])
         |> should
         |> be_equal(output_file.read("guide_matching_ambiguous"))
         |> or_fail_with("Two different answers for one key is an error")
@@ -110,20 +104,20 @@ pub fn tests() -> TestSuite {
         let recordings = temp_directory.path("guide_matching_header_case")
         use port <- edge_server.with("set_cookie")
         let assert Ok(plain) =
-          recorder.new()
-          |> recorder.directory(recordings)
-          |> recorder.mode(recorder.Record)
-          |> recorder.start()
+          new()
+          |> directory(recordings)
+          |> mode(Record)
+          |> start()
         let _response =
           session_request(port, "test-token-123")
           |> client.recorder(plain)
-          |> client.send()
-        let assert Ok(Nil) = recorder.stop(plain)
+          |> send()
+        let assert Ok(Nil) = stop(plain)
 
         // Act
         let headers =
-          storage.load_recordings(recordings)
-          |> result.map(list.map(_, fn(saved) { saved.request.headers }))
+          load_recordings(recordings)
+          |> result.map(map(_, fn(saved) { saved.request.headers }))
 
         // Assert
         headers
@@ -136,8 +130,7 @@ pub fn tests() -> TestSuite {
         let recordings = temp_directory.path("guide_matching_file")
         use port <- edge_server.with("set_cookie")
         record_session(recordings, port)
-        let assert Ok(playback) =
-          start_scrubbing_recorder(recorder.Playback, recordings)
+        let assert Ok(playback) = start_scrubbing_recorder(Playback, recordings)
 
         // Act
         let lines = [
@@ -147,7 +140,7 @@ pub fn tests() -> TestSuite {
             <> shown.sent(
             session_request(port, "other-token")
             |> client.recorder(playback)
-            |> client.send(),
+            |> send(),
           ),
         ]
 
@@ -161,15 +154,13 @@ pub fn tests() -> TestSuite {
         // Arrange
         let recordings = temp_directory.path("guide_matching_cookie")
         use port <- edge_server.with("set_cookie")
-        let assert Ok(scrubbing) =
-          start_scrubbing_recorder(recorder.Record, recordings)
+        let assert Ok(scrubbing) = start_scrubbing_recorder(Record, recordings)
         let live =
           session_request(port, "test-token-123")
           |> client.recorder(scrubbing)
-          |> client.send()
-        let assert Ok(Nil) = recorder.stop(scrubbing)
-        let assert Ok(playback) =
-          start_scrubbing_recorder(recorder.Playback, recordings)
+          |> send()
+        let assert Ok(Nil) = stop(scrubbing)
+        let assert Ok(playback) = start_scrubbing_recorder(Playback, recordings)
 
         // Act
         let lines = [
@@ -181,7 +172,7 @@ pub fn tests() -> TestSuite {
             <> response_headers_and_body(
             session_request(port, "test-token-123")
             |> client.recorder(playback)
-            |> client.send(),
+            |> send(),
           ),
         ]
 
@@ -197,8 +188,8 @@ pub fn tests() -> TestSuite {
         let with_cookie =
           Recording(
             request: RecordedRequest(
-              method: http.Get,
-              scheme: http.Http,
+              method: Get,
+              scheme: Http,
               host: "localhost",
               port: Some(9876),
               path: "/session",
@@ -213,32 +204,26 @@ pub fn tests() -> TestSuite {
             ),
           )
         let key =
-          matching.request_key(
-            method: True,
-            url: True,
-            headers: False,
-            body: False,
-          )
+          request_key(method: True, url: True, headers: False, body: False)
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             recordings,
             with_cookie,
             key(with_cookie.request),
           )
-        let assert Ok(playback) =
-          start_scrubbing_recorder(recorder.Playback, recordings)
+        let assert Ok(playback) = start_scrubbing_recorder(Playback, recordings)
 
         // Act
         let headers =
           session_request(9876, "test-token-123")
           |> client.recorder(playback)
-          |> client.send()
+          |> send()
           |> result.map(fn(response) { response.headers })
 
         // Assert
         headers
         |> should
-        |> be_equal(Ok([client.Header("set-cookie", "session=abc123")]))
+        |> be_equal(Ok([Header("set-cookie", "session=abc123")]))
         |> or_fail_with("Playback returns the file as it is")
       }),
     ]),
@@ -247,8 +232,8 @@ pub fn tests() -> TestSuite {
 
 fn search_request(words: String) -> recording.RecordedRequest {
   RecordedRequest(
-    method: http.Post,
-    scheme: http.Http,
+    method: Post,
+    scheme: Http,
     host: "localhost",
     port: Some(9876),
     path: "/search",
@@ -260,37 +245,36 @@ fn search_request(words: String) -> recording.RecordedRequest {
 
 fn post_search(
   words: String,
-  with: recorder.Recorder,
-) -> Result(client.HttpResponse, client.SendError) {
-  mock_server.request(http.Post, "/post")
+  with: Recorder,
+) -> Result(HttpResponse, SendError) {
+  mock_server.request(Post, "/post")
   |> client.body(words)
   |> client.recorder(with)
-  |> client.send()
+  |> send()
 }
 
 fn record_two_searches(recordings: String) -> Nil {
-  let assert Ok(recording) = start_search_recorder(recorder.Record, recordings)
+  let assert Ok(recording) = start_search_recorder(Record, recordings)
   let _milk = post_search("milk", recording)
   let _eggs = post_search("eggs", recording)
-  let assert Ok(Nil) = recorder.stop(recording)
+  let assert Ok(Nil) = stop(recording)
   Nil
 }
 
-fn session_request(port: Int, token: String) -> client.ClientRequest {
+fn session_request(port: Int, token: String) -> ClientRequest {
   edge_server.request(port)
   |> client.port(port)
   |> client.path("/session")
-  |> client.add_header("Authorization", "Bearer " <> token)
+  |> add_header("Authorization", "Bearer " <> token)
 }
 
 fn record_session(recordings: String, port: Int) -> Nil {
-  let assert Ok(scrubbing) =
-    start_scrubbing_recorder(recorder.Record, recordings)
+  let assert Ok(scrubbing) = start_scrubbing_recorder(Record, recordings)
   let _response =
     session_request(port, "test-token-123")
     |> client.recorder(scrubbing)
-    |> client.send()
-  let assert Ok(Nil) = recorder.stop(scrubbing)
+    |> send()
+  let assert Ok(Nil) = stop(scrubbing)
   Nil
 }
 
@@ -298,11 +282,11 @@ fn record_session(recordings: String, port: Int) -> Nil {
 /// `"no"` when none does.
 fn files_contain(recordings: String, text: String) -> String {
   let found =
-    simplifile.read_directory(recordings)
+    read_directory(recordings)
     |> result.unwrap([])
-    |> list.any(fn(file) {
+    |> any(fn(file) {
       simplifile.read(recordings <> "/" <> file)
-      |> result.map(string.contains(_, text))
+      |> result.map(contains(_, text))
       |> result.unwrap(False)
     })
   case found {
@@ -312,31 +296,25 @@ fn files_contain(recordings: String, text: String) -> String {
 }
 
 /// The headers of a response, as `headers name: value, name: value`.
-fn response_headers(
-  sent: Result(client.HttpResponse, client.SendError),
-) -> String {
+fn response_headers(sent: Result(HttpResponse, SendError)) -> String {
   case sent {
     Ok(response) ->
       "headers "
-      <> string.join(
-        list.map(response.headers, fn(header) {
-          header.name <> ": " <> header.value
-        }),
+      <> join(
+        map(response.headers, fn(header) { header.name <> ": " <> header.value }),
         ", ",
       )
-    Error(_) -> string.inspect(sent)
+    Error(_) -> inspect(sent)
   }
 }
 
 /// The headers and the body of a response.
-fn response_headers_and_body(
-  sent: Result(client.HttpResponse, client.SendError),
-) -> String {
-  response_headers(sent) <> ", body " <> string.inspect(body_text(sent))
+fn response_headers_and_body(sent: Result(HttpResponse, SendError)) -> String {
+  response_headers(sent) <> ", body " <> inspect(body_text(sent))
 }
 
 /// The body of a response as text, or `""`.
-fn body_text(sent: Result(client.HttpResponse, client.SendError)) -> String {
+fn body_text(sent: Result(HttpResponse, SendError)) -> String {
   sent
   |> result.map(fn(response) { client.body_text(response) |> result.unwrap("") })
   |> result.unwrap("")

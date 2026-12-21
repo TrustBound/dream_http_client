@@ -4,17 +4,17 @@
 //// one thing: a change of the code fails the test, and a change of the
 //// block fails the docs check.
 
-import gleam/result
-import gleam/string
+import gleam/result.{unwrap}
+import gleam/string.{join}
 import simplifile
 
 /// The content of `test/outputs/<name>.txt`, or `""` when it can't be read.
 pub fn read(name: String) -> String {
   simplifile.read("test/outputs/" <> name <> ".txt")
-  |> result.unwrap("")
+  |> unwrap("")
 }
 
 /// The lines as an output file holds them: a line break after each.
 pub fn lines(lines: List(String)) -> String {
-  string.join(lines, "\n") <> "\n"
+  join(lines, "\n") <> "\n"
 }

@@ -8,7 +8,10 @@
 //// this suite last, one test at a time.
 
 import dream_http_client/client.{
-  ConnectFailed, Http2Only, RequestError, TimedOut,
+  ConnectFailed, Http2Only, RequestError, TimedOut, cancel_stream_handle,
+  certificate_authority_file, configure_transport, connect_timeout, idle_timeout,
+  is_stream_active, max_connections, new_pool, on_stream_end, on_stream_start,
+  path, protocols, start_stream, stream_yielder, timeout, transport_config,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -16,14 +19,14 @@ import dream_test/unit.{describe, group, it}
 import fixtures/application.{
   connection_count, restart_application, restart_connection_manager,
 }
-import fixtures/edge_server
-import fixtures/mailbox
-import fixtures/mock_server
+import fixtures/edge_server.{with_tls}
+import fixtures/mailbox.{take}
+import fixtures/mock_server.{get}
 import fixtures/tls_server
-import gleam/erlang/process
-import gleam/list
+import gleam/erlang/process.{new_subject, receive, sleep, spawn}
+import gleam/list.{each, map}
 import gleam/result
-import gleam/yielder
+import gleam/yielder.{to_list}
 
 pub fn tests() -> TestSuite {
   describe("connection pool", [
@@ -33,8 +36,8 @@ pub fn tests() -> TestSuite {
         restart_application()
 
         // Act
-        list.each([1, 2, 3, 4, 5], fn(_attempt) {
-          let _ = client.send(mock_server.get("/text"))
+        each([1, 2, 3, 4, 5], fn(_attempt) {
+          let _ = client.send(get("/text"))
           Nil
         })
         let count = connection_count()
@@ -49,11 +52,11 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         let _ =
-          client.stream_yielder(mock_server.get("/stream/fast"))
-          |> yielder.to_list()
+          stream_yielder(get("/stream/fast"))
+          |> to_list()
 
         // Act
-        let _ = client.send(mock_server.get("/text"))
+        let _ = client.send(get("/text"))
         let count = connection_count()
 
         // Assert
@@ -69,26 +72,26 @@ pub fn tests() -> TestSuite {
       it("never sends a request behind a running stream", fn() {
         // Arrange
         restart_application()
-        client.transport_config()
-        |> client.max_connections(2)
-        |> client.configure_transport()
-        let started = process.new_subject()
+        transport_config()
+        |> max_connections(2)
+        |> configure_transport()
+        let started = new_subject()
         let assert Ok(handle) =
-          mock_server.get("/stream/slow")
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          get("/stream/slow")
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let statuses =
-          list.map([1, 2, 3, 4, 5, 6], fn(_attempt) {
-            mock_server.get("/text")
-            |> client.timeout(1000)
+          map([1, 2, 3, 4, 5, 6], fn(_attempt) {
+            get("/text")
+            |> timeout(1000)
             |> client.send()
             |> result.map(fn(response) { response.status })
           })
-        client.cancel_stream_handle(handle)
-        client.configure_transport(client.transport_config())
+        cancel_stream_handle(handle)
+        configure_transport(transport_config())
 
         // Assert
         statuses
@@ -99,22 +102,22 @@ pub fn tests() -> TestSuite {
       it("keeps a connection that serves a stream past the idle timeout", fn() {
         // Arrange
         restart_application()
-        client.transport_config()
-        |> client.idle_timeout(50)
-        |> client.configure_transport()
+        transport_config()
+        |> idle_timeout(50)
+        |> configure_transport()
         restart_connection_manager()
-        let started = process.new_subject()
+        let started = new_subject()
         let assert Ok(handle) =
-          mock_server.get("/stream/slow")
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          get("/stream/slow")
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
-        process.sleep(300)
+        sleep(300)
         let count = connection_count()
-        client.cancel_stream_handle(handle)
-        client.configure_transport(client.transport_config())
+        cancel_stream_handle(handle)
+        configure_transport(transport_config())
         restart_connection_manager()
 
         // Assert
@@ -128,21 +131,21 @@ pub fn tests() -> TestSuite {
       it("shares one HTTP/2 connection between streams", fn() {
         // Arrange
         restart_application()
-        let started = process.new_subject()
+        let started = new_subject()
         let request =
-          mock_server.get("/stream/slow")
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-        let assert Ok(first) = client.start_stream(request)
-        let assert Ok(Nil) = process.receive(started, 5000)
-        let assert Ok(second) = client.start_stream(request)
-        let assert Ok(Nil) = process.receive(started, 5000)
-        let assert Ok(third) = client.start_stream(request)
-        let assert Ok(Nil) = process.receive(started, 5000)
+          get("/stream/slow")
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+        let assert Ok(first) = start_stream(request)
+        let assert Ok(Nil) = receive(started, 5000)
+        let assert Ok(second) = start_stream(request)
+        let assert Ok(Nil) = receive(started, 5000)
+        let assert Ok(third) = start_stream(request)
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let count = connection_count()
-        list.each([first, second, third], client.cancel_stream_handle)
+        each([first, second, third], cancel_stream_handle)
 
         // Assert
         count
@@ -156,19 +159,17 @@ pub fn tests() -> TestSuite {
           // Arrange
           restart_application()
           use port <- edge_server.with("h2s_limit_2")
-          let started = process.new_subject()
+          let started = new_subject()
           let request =
             edge_server.request(port)
-            |> client.protocols(Http2Only)
-            |> client.on_stream_start(fn(_headers) {
-              process.send(started, Nil)
-            })
-          let assert Ok(_first) = client.start_stream(request)
-          let assert Ok(Nil) = process.receive(started, 5000)
-          let assert Ok(_second) = client.start_stream(request)
-          let assert Ok(Nil) = process.receive(started, 5000)
-          let assert Ok(_third) = client.start_stream(request)
-          let assert Ok(Nil) = process.receive(started, 5000)
+            |> protocols(Http2Only)
+            |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          let assert Ok(_first) = start_stream(request)
+          let assert Ok(Nil) = receive(started, 5000)
+          let assert Ok(_second) = start_stream(request)
+          let assert Ok(Nil) = receive(started, 5000)
+          let assert Ok(_third) = start_stream(request)
+          let assert Ok(Nil) = receive(started, 5000)
 
           // Act
           let count = connection_count()
@@ -186,16 +187,16 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         use port <- edge_server.with("h2s_limit_raise")
-        let started = process.new_subject()
+        let started = new_subject()
         let request =
           edge_server.request(port)
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-        let assert Ok(_first) = client.start_stream(request)
-        let assert Ok(Nil) = process.receive(started, 5000)
-        process.sleep(100)
-        let assert Ok(_second) = client.start_stream(request)
-        let assert Ok(Nil) = process.receive(started, 5000)
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+        let assert Ok(_first) = start_stream(request)
+        let assert Ok(Nil) = receive(started, 5000)
+        sleep(100)
+        let assert Ok(_second) = start_stream(request)
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let count = connection_count()
@@ -212,7 +213,7 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         use port <- edge_server.with("h2s_refuse_first")
-        let request = edge_server.request(port) |> client.protocols(Http2Only)
+        let request = edge_server.request(port) |> protocols(Http2Only)
 
         // Act
         let result =
@@ -229,18 +230,18 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         use port <- edge_server.with("h2s_goaway_second")
-        let started = process.new_subject()
+        let started = new_subject()
         let assert Ok(_handle) =
           edge_server.request(port)
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let result =
           edge_server.request(port)
-          |> client.protocols(Http2Only)
+          |> protocols(Http2Only)
           |> client.send()
           |> result.map(fn(response) { #(response.status, response.body) })
 
@@ -256,20 +257,20 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         use port <- edge_server.with("h2s_goaway_second")
-        let started = process.new_subject()
+        let started = new_subject()
         let assert Ok(handle) =
           edge_server.request(port)
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let _ =
           edge_server.request(port)
-          |> client.protocols(Http2Only)
+          |> protocols(Http2Only)
           |> client.send()
-        let active = client.is_stream_active(handle)
+        let active = is_stream_active(handle)
 
         // Assert
         active
@@ -283,8 +284,8 @@ pub fn tests() -> TestSuite {
         use port <- edge_server.with("h2s_no_settings")
         let request =
           edge_server.request(port)
-          |> client.protocols(Http2Only)
-          |> client.connect_timeout(200)
+          |> protocols(Http2Only)
+          |> connect_timeout(200)
 
         // Act
         let result = client.send(request)
@@ -303,14 +304,12 @@ pub fn tests() -> TestSuite {
         use certificates <- tls_server.with(19_980)
         let request =
           tls_server.request(certificates.port)
-          |> client.path("/tls/slow")
-          |> client.protocols(Http2Only)
-          |> client.certificate_authority_file(
-            certificates.certificate_authority,
-          )
-        let results = process.new_subject()
-        list.each([1, 2, 3], fn(_attempt) {
-          process.spawn(fn() {
+          |> path("/tls/slow")
+          |> protocols(Http2Only)
+          |> certificate_authority_file(certificates.certificate_authority)
+        let results = new_subject()
+        each([1, 2, 3], fn(_attempt) {
+          spawn(fn() {
             client.send(request)
             |> result.map(fn(response) { response.status })
             |> process.send(results, _)
@@ -318,7 +317,7 @@ pub fn tests() -> TestSuite {
         })
 
         // Act
-        let statuses = mailbox.take(results, 3, 5000)
+        let statuses = take(results, 3, 5000)
         let count = connection_count()
 
         // Assert
@@ -332,18 +331,18 @@ pub fn tests() -> TestSuite {
       it("opens a new connection at the stream limit of a TLS server", fn() {
         // Arrange
         restart_application()
-        use request <- edge_server.with_tls("h2s_limit_2")
-        let started = process.new_subject()
+        use request <- with_tls("h2s_limit_2")
+        let started = new_subject()
         let streaming =
           request
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-        let assert Ok(_first) = client.start_stream(streaming)
-        let assert Ok(Nil) = process.receive(started, 5000)
-        let assert Ok(_second) = client.start_stream(streaming)
-        let assert Ok(Nil) = process.receive(started, 5000)
-        let assert Ok(_third) = client.start_stream(streaming)
-        let assert Ok(Nil) = process.receive(started, 5000)
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+        let assert Ok(_first) = start_stream(streaming)
+        let assert Ok(Nil) = receive(started, 5000)
+        let assert Ok(_second) = start_stream(streaming)
+        let assert Ok(Nil) = receive(started, 5000)
+        let assert Ok(_third) = start_stream(streaming)
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let count = connection_count()
@@ -359,17 +358,17 @@ pub fn tests() -> TestSuite {
       it("follows a stream limit that a TLS server raises", fn() {
         // Arrange
         restart_application()
-        use request <- edge_server.with_tls("h2s_limit_raise")
-        let started = process.new_subject()
+        use request <- with_tls("h2s_limit_raise")
+        let started = new_subject()
         let streaming =
           request
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-        let assert Ok(_first) = client.start_stream(streaming)
-        let assert Ok(Nil) = process.receive(started, 5000)
-        process.sleep(100)
-        let assert Ok(_second) = client.start_stream(streaming)
-        let assert Ok(Nil) = process.receive(started, 5000)
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+        let assert Ok(_first) = start_stream(streaming)
+        let assert Ok(Nil) = receive(started, 5000)
+        sleep(100)
+        let assert Ok(_second) = start_stream(streaming)
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let count = connection_count()
@@ -385,12 +384,12 @@ pub fn tests() -> TestSuite {
       it("sends a stream that a TLS server refused again", fn() {
         // Arrange
         restart_application()
-        use request <- edge_server.with_tls("h2s_refuse_first")
+        use request <- with_tls("h2s_refuse_first")
 
         // Act
         let result =
           request
-          |> client.protocols(Http2Only)
+          |> protocols(Http2Only)
           |> client.send()
           |> result.map(fn(response) { #(response.status, response.body) })
 
@@ -403,19 +402,19 @@ pub fn tests() -> TestSuite {
       it("sends a request again after a GOAWAY from a TLS server", fn() {
         // Arrange
         restart_application()
-        use request <- edge_server.with_tls("h2s_goaway_second")
-        let started = process.new_subject()
+        use request <- with_tls("h2s_goaway_second")
+        let started = new_subject()
         let assert Ok(_handle) =
           request
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let result =
           request
-          |> client.protocols(Http2Only)
+          |> protocols(Http2Only)
           |> client.send()
           |> result.map(fn(response) { #(response.status, response.body) })
 
@@ -430,18 +429,18 @@ pub fn tests() -> TestSuite {
       it("keeps a running stream after a GOAWAY from a TLS server", fn() {
         // Arrange
         restart_application()
-        use request <- edge_server.with_tls("h2s_goaway_second")
-        let started = process.new_subject()
+        use request <- with_tls("h2s_goaway_second")
+        let started = new_subject()
         let assert Ok(handle) =
           request
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
-        let _ = request |> client.protocols(Http2Only) |> client.send()
-        let active = client.is_stream_active(handle)
+        let _ = request |> protocols(Http2Only) |> client.send()
+        let active = is_stream_active(handle)
 
         // Assert
         active
@@ -452,13 +451,13 @@ pub fn tests() -> TestSuite {
       it("reports a TLS server that never sends its SETTINGS", fn() {
         // Arrange
         restart_application()
-        use request <- edge_server.with_tls("h2s_no_settings")
+        use request <- with_tls("h2s_no_settings")
 
         // Act
         let result =
           request
-          |> client.protocols(Http2Only)
-          |> client.connect_timeout(1000)
+          |> protocols(Http2Only)
+          |> connect_timeout(1000)
           |> client.send()
 
         // Assert
@@ -472,24 +471,24 @@ pub fn tests() -> TestSuite {
       it("waits for a free connection at max_connections", fn() {
         // Arrange
         restart_application()
-        client.transport_config()
-        |> client.max_connections(1)
-        |> client.configure_transport()
+        transport_config()
+        |> max_connections(1)
+        |> configure_transport()
         use port <- edge_server.with("chunks")
-        let started = process.new_subject()
+        let started = new_subject()
         let assert Ok(_handle) =
           edge_server.request(port)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let result =
           edge_server.request(port)
-          |> client.timeout(5000)
+          |> timeout(5000)
           |> client.send()
           |> result.map(fn(response) { #(response.status, response.body) })
-        client.configure_transport(client.transport_config())
+        configure_transport(transport_config())
 
         // Assert
         result
@@ -502,21 +501,20 @@ pub fn tests() -> TestSuite {
       it("times out while it waits for a free connection", fn() {
         // Arrange
         restart_application()
-        client.transport_config()
-        |> client.max_connections(1)
-        |> client.configure_transport()
-        let started = process.new_subject()
+        transport_config()
+        |> max_connections(1)
+        |> configure_transport()
+        let started = new_subject()
         let assert Ok(handle) =
-          mock_server.get("/stream/slow")
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          get("/stream/slow")
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
-        let result =
-          mock_server.get("/text") |> client.timeout(200) |> client.send()
-        client.cancel_stream_handle(handle)
-        client.configure_transport(client.transport_config())
+        let result = get("/text") |> timeout(200) |> client.send()
+        cancel_stream_handle(handle)
+        configure_transport(transport_config())
 
         // Assert
         result
@@ -527,26 +525,25 @@ pub fn tests() -> TestSuite {
       it("keeps waiting when a connection to another origin frees", fn() {
         // Arrange
         restart_application()
-        client.transport_config()
-        |> client.max_connections(1)
-        |> client.configure_transport()
+        transport_config()
+        |> max_connections(1)
+        |> configure_transport()
         use port <- edge_server.with("empty")
-        let started = process.new_subject()
+        let started = new_subject()
         let assert Ok(handle) =
-          mock_server.get("/stream/slow")
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
-        process.spawn(fn() {
-          process.sleep(50)
+          get("/stream/slow")
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
+        spawn(fn() {
+          sleep(50)
           client.send(edge_server.request(port))
         })
 
         // Act
-        let result =
-          mock_server.get("/text") |> client.timeout(300) |> client.send()
-        client.cancel_stream_handle(handle)
-        client.configure_transport(client.transport_config())
+        let result = get("/text") |> timeout(300) |> client.send()
+        cancel_stream_handle(handle)
+        configure_transport(transport_config())
 
         // Assert
         result
@@ -559,21 +556,21 @@ pub fn tests() -> TestSuite {
       it("opens no connection beyond max_connections", fn() {
         // Arrange
         restart_application()
-        client.transport_config()
-        |> client.max_connections(1)
-        |> client.configure_transport()
-        let started = process.new_subject()
+        transport_config()
+        |> max_connections(1)
+        |> configure_transport()
+        let started = new_subject()
         let assert Ok(handle) =
-          mock_server.get("/stream/slow")
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          get("/stream/slow")
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
-        let _ = mock_server.get("/text") |> client.timeout(200) |> client.send()
+        let _ = get("/text") |> timeout(200) |> client.send()
         let count = connection_count()
-        client.cancel_stream_handle(handle)
-        client.configure_transport(client.transport_config())
+        cancel_stream_handle(handle)
+        configure_transport(transport_config())
 
         // Assert
         count
@@ -587,15 +584,15 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         use port <- edge_server.with("sixteen_parts")
-        let ended = process.new_subject()
+        let ended = new_subject()
         let assert Ok(_handle) =
           edge_server.request(port)
-          |> client.on_stream_end(fn(_headers) { process.send(ended, Nil) })
-          |> client.start_stream()
+          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
+          |> start_stream()
 
         // Act
-        let assert Ok(Nil) = process.receive(ended, 10_000)
-        process.sleep(100)
+        let assert Ok(Nil) = receive(ended, 10_000)
+        sleep(100)
         let count = connection_count()
 
         // Assert
@@ -610,16 +607,16 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         use port <- edge_server.with("h2s_sixteen_parts")
-        let ended = process.new_subject()
+        let ended = new_subject()
         let assert Ok(_handle) =
           edge_server.request(port)
-          |> client.protocols(Http2Only)
-          |> client.on_stream_end(fn(_headers) { process.send(ended, Nil) })
-          |> client.start_stream()
+          |> protocols(Http2Only)
+          |> on_stream_end(fn(_headers) { process.send(ended, Nil) })
+          |> start_stream()
 
         // Act
-        let assert Ok(Nil) = process.receive(ended, 10_000)
-        process.sleep(100)
+        let assert Ok(Nil) = receive(ended, 10_000)
+        sleep(100)
         let count = connection_count()
 
         // Assert
@@ -635,12 +632,12 @@ pub fn tests() -> TestSuite {
       it("gives a pool its own connection", fn() {
         // Arrange
         restart_application()
-        let _ = client.send(mock_server.get("/text"))
+        let _ = client.send(get("/text"))
 
         // Act
         let _ =
-          mock_server.get("/text")
-          |> client.pool(client.new_pool(max_connections: 5))
+          get("/text")
+          |> client.pool(new_pool(max_connections: 5))
           |> client.send()
         let count = connection_count()
 
@@ -656,8 +653,8 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         let request =
-          mock_server.get("/text")
-          |> client.pool(client.new_pool(max_connections: 5))
+          get("/text")
+          |> client.pool(new_pool(max_connections: 5))
         let _ = client.send(request)
 
         // Act
@@ -674,14 +671,14 @@ pub fn tests() -> TestSuite {
         // Arrange
         restart_application()
         let _ =
-          mock_server.get("/text")
-          |> client.pool(client.new_pool(max_connections: 5))
+          get("/text")
+          |> client.pool(new_pool(max_connections: 5))
           |> client.send()
 
         // Act
         let _ =
-          mock_server.get("/text")
-          |> client.pool(client.new_pool(max_connections: 5))
+          get("/text")
+          |> client.pool(new_pool(max_connections: 5))
           |> client.send()
         let count = connection_count()
 
@@ -694,22 +691,22 @@ pub fn tests() -> TestSuite {
       it("holds a pool to its own connection limit", fn() {
         // Arrange
         restart_application()
-        let pool = client.new_pool(max_connections: 1)
-        let started = process.new_subject()
+        let pool = new_pool(max_connections: 1)
+        let started = new_subject()
         let assert Ok(handle) =
-          mock_server.get("/stream/slow")
+          get("/stream/slow")
           |> client.pool(pool)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let result =
-          mock_server.get("/text")
+          get("/text")
           |> client.pool(pool)
-          |> client.timeout(200)
+          |> timeout(200)
           |> client.send()
-        client.cancel_stream_handle(handle)
+        cancel_stream_handle(handle)
 
         // Assert
         result
@@ -720,21 +717,21 @@ pub fn tests() -> TestSuite {
       it("does not hold the default pool to the limit of another pool", fn() {
         // Arrange
         restart_application()
-        let started = process.new_subject()
+        let started = new_subject()
         let assert Ok(handle) =
-          mock_server.get("/stream/slow")
-          |> client.pool(client.new_pool(max_connections: 1))
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          get("/stream/slow")
+          |> client.pool(new_pool(max_connections: 1))
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
         let status =
-          mock_server.get("/text")
-          |> client.timeout(1000)
+          get("/text")
+          |> timeout(1000)
           |> client.send()
           |> result.map(fn(response) { response.status })
-        client.cancel_stream_handle(handle)
+        cancel_stream_handle(handle)
 
         // Assert
         status
@@ -747,16 +744,16 @@ pub fn tests() -> TestSuite {
       it("closes an HTTP/1.1 connection whose stream was canceled", fn() {
         // Arrange
         restart_application()
-        let started = process.new_subject()
+        let started = new_subject()
         let assert Ok(handle) =
-          mock_server.get("/stream/slow")
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
+          get("/stream/slow")
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
 
         // Act
-        client.cancel_stream_handle(handle)
-        process.sleep(100)
+        cancel_stream_handle(handle)
+        sleep(100)
         let count = connection_count()
 
         // Assert
@@ -770,20 +767,20 @@ pub fn tests() -> TestSuite {
       it("uses an HTTP/2 connection again after its stream was canceled", fn() {
         // Arrange
         restart_application()
-        let started = process.new_subject()
+        let started = new_subject()
         let assert Ok(handle) =
-          mock_server.get("/stream/slow")
-          |> client.protocols(Http2Only)
-          |> client.on_stream_start(fn(_headers) { process.send(started, Nil) })
-          |> client.start_stream()
-        let assert Ok(Nil) = process.receive(started, 5000)
-        client.cancel_stream_handle(handle)
-        process.sleep(100)
+          get("/stream/slow")
+          |> protocols(Http2Only)
+          |> on_stream_start(fn(_headers) { process.send(started, Nil) })
+          |> start_stream()
+        let assert Ok(Nil) = receive(started, 5000)
+        cancel_stream_handle(handle)
+        sleep(100)
 
         // Act
         let _ =
-          mock_server.get("/text")
-          |> client.protocols(Http2Only)
+          get("/text")
+          |> protocols(Http2Only)
           |> client.send()
         let count = connection_count()
 

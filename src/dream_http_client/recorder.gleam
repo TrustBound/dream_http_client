@@ -3,9 +3,12 @@
 //// Manages HTTP request/response recordings using a process to store state.
 //// Supports recording, playback, and passthrough modes.
 
-import dream_http_client/internal
+import dream_http_client/internal.{log_warning}
 import dream_http_client/matching.{type MatchKey, request_key}
-import dream_http_client/recording
+import dream_http_client/recording.{
+  type RecordedRequest, type RecordedResponse, type Recording, BlockingResponse,
+  RecordedRequest, Recording,
+}
 import dream_http_client/storage.{
   load_recording_files, remove_recording_file, save_recording_immediately,
 }
@@ -44,38 +47,38 @@ import gleam/string.{contains, inspect, join, split}
 ///
 /// ## Examples
 ///
-/// ### Record and stop <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_record_and_stop.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Record and stop <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_record_and_stop.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client
-/// import dream_http_client/recorder.{directory, mode, start}
-/// import gleam/http
-/// import gleam/result
-/// import gleam/string
+/// import dream_http_client/client.{host, path, port, scheme, send}
+/// import dream_http_client/recorder.{Record, directory, mode, start, stop}
+/// import gleam/http.{Http}
+/// import gleam/result.{map_error, try}
+/// import gleam/string.{inspect}
 ///
 /// pub fn record_and_stop(mocks_directory: String) -> Result(Nil, String) {
 ///   // Record mode
-///   use rec <- result.try(
+///   use rec <- try(
 ///     recorder.new()
 ///     |> directory(mocks_directory)
-///     |> mode(recorder.Record)
+///     |> mode(Record)
 ///     |> start(),
 ///   )
 ///
 ///   // Use the recorder with requests
-///   use _response <- result.try(
+///   use _response <- try(
 ///     client.new()
-///     |> client.scheme(http.Http)
-///     |> client.host("localhost")
-///     |> client.port(9876)
-///     |> client.path("/text")
+///     |> scheme(Http)
+///     |> host("localhost")
+///     |> port(9876)
+///     |> path("/text")
 ///     |> client.recorder(rec)
-///     |> client.send()
-///     |> result.map_error(string.inspect),
+///     |> send()
+///     |> map_error(inspect),
 ///   )
 ///
 ///   // Cleanup (optional: the recordings are already saved)
-///   recorder.stop(rec)
+///   stop(rec)
 /// }
 /// ```
 pub opaque type Recorder {
@@ -96,31 +99,31 @@ pub opaque type Recorder {
 ///
 /// ## Example (drop Authorization header)
 ///
-/// ### Drop the Authorization header <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_request_transformer.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Drop the Authorization header <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_request_transformer.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recorder.{directory, mode, request_transformer}
-/// import dream_http_client/recording
-/// import gleam/list
+/// import dream_http_client/recorder.{
+///   type RecorderBuilder, Record, directory, mode, new, request_transformer,
+/// }
+/// import dream_http_client/recording.{type RecordedRequest, RecordedRequest}
+/// import gleam/list.{filter}
 ///
-/// pub fn drop_auth_header(
-///   request: recording.RecordedRequest,
-/// ) -> recording.RecordedRequest {
+/// pub fn drop_auth_header(request: RecordedRequest) -> RecordedRequest {
 ///   let headers =
 ///     request.headers
-///     |> list.filter(fn(header) { header.0 != "Authorization" })
-///   recording.RecordedRequest(..request, headers: headers)
+///     |> filter(fn(header) { header.0 != "Authorization" })
+///   RecordedRequest(..request, headers: headers)
 /// }
 ///
-/// pub fn scrubbing_builder() -> recorder.RecorderBuilder {
-///   recorder.new()
-///   |> mode(recorder.Record)
+/// pub fn scrubbing_builder() -> RecorderBuilder {
+///   new()
+///   |> mode(Record)
 ///   |> directory("mocks")
 ///   |> request_transformer(drop_auth_header)
 /// }
 /// ```
 pub type RequestTransformer =
-  fn(recording.RecordedRequest) -> recording.RecordedRequest
+  fn(RecordedRequest) -> RecordedRequest
 
 /// A response transformer applied before persistence in Record mode.
 ///
@@ -137,8 +140,7 @@ pub type RequestTransformer =
 /// Note: this transformer runs **only in Record mode**. Playback returns
 /// whatever is in the saved fixtures.
 pub type ResponseTransformer =
-  fn(recording.RecordedRequest, recording.RecordedResponse) ->
-    recording.RecordedResponse
+  fn(RecordedRequest, RecordedResponse) -> RecordedResponse
 
 /// What a recorder does with each request.
 ///
@@ -150,15 +152,17 @@ pub type ResponseTransformer =
 /// Set it with `mode()`. For a mode in a text, for example from an
 /// environment variable, use `parse_mode()`.
 ///
-/// ### Build a playback recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_builder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a playback recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_builder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recorder.{directory, mode}
+/// import dream_http_client/recorder.{
+///   type RecorderBuilder, Playback, directory, mode, new,
+/// }
 ///
-/// pub fn playback_builder() -> recorder.RecorderBuilder {
-///   recorder.new()
+/// pub fn playback_builder() -> RecorderBuilder {
+///   new()
 ///   |> directory("mocks/api")
-///   |> mode(recorder.Playback)
+///   |> mode(Playback)
 /// }
 /// ```
 pub type Mode {
@@ -187,15 +191,17 @@ pub type Mode {
 ///   Record mode, as set by `response_transformer()`. The default returns the
 ///   response unchanged.
 ///
-/// ### Build a playback recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_builder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a playback recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_builder.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recorder.{directory, mode}
+/// import dream_http_client/recorder.{
+///   type RecorderBuilder, Playback, directory, mode, new,
+/// }
 ///
-/// pub fn playback_builder() -> recorder.RecorderBuilder {
-///   recorder.new()
+/// pub fn playback_builder() -> RecorderBuilder {
+///   new()
 ///   |> directory("mocks/api")
-///   |> mode(recorder.Playback)
+///   |> mode(Playback)
 /// }
 /// ```
 pub type RecorderBuilder {
@@ -205,6 +211,88 @@ pub type RecorderBuilder {
     key: MatchKey,
     request_transformer: RequestTransformer,
     response_transformer: ResponseTransformer,
+  )
+}
+
+/// Recorder process state
+type RecorderState {
+  RecorderState(
+    mode: Mode,
+    directory: String,
+    key: MatchKey,
+    request_transformer: RequestTransformer,
+    response_transformer: ResponseTransformer,
+    recordings: Dict(String, List(Recording)),
+    // Playback mode: every recording with the path of its file, after the
+    // request transformer. A miss looks here for the nearest recordings.
+    files: List(#(String, Recording)),
+    // Record mode: the files that were in the directory at start, by key.
+    // The first recording of a key in this run removes them.
+    earlier_files: Dict(String, List(String)),
+  )
+}
+
+type RecorderMessage {
+  AddRecording(recording: Recording, reply_to: Subject(Result(Nil, String)))
+  FindRecording(
+    request: RecordedRequest,
+    reply_to: Subject(Result(Option(Recording), String)),
+  )
+  ExplainMiss(request: RecordedRequest, reply_to: Subject(Option(PlaybackMiss)))
+  GetRecordings(reply_to: Subject(List(Recording)))
+  CheckMode(reply_to: Subject(Mode))
+  TransformResponse(
+    request: RecordedRequest,
+    response: RecordedResponse,
+    reply_to: Subject(RecordedResponse),
+  )
+  Stop(reply_to: Subject(Result(Nil, String)))
+}
+
+/// A part of a request that a playback miss compares with a recording.
+///
+/// - `Origin` — the scheme, the host and the port, for example
+///   `http://localhost:19801`.
+/// - `Query` — the query string, without the `?`.
+/// - `Header(name)` — the values of one header, joined with `", "`.
+/// - `Body` — the body: its text when it is UTF-8, otherwise `base64:`
+///   and the base64 form.
+pub type RequestPart {
+  Origin
+  Query
+  Header(name: String)
+  Body
+}
+
+/// One part that differs between a recording and the request that no
+/// recording matches. `recorded` is the value in the recording and
+/// `requested` is the value in the request, both after the request
+/// transformer. `None` is a part that is not there: no query, no such
+/// header, or an empty body.
+pub type Difference {
+  Difference(
+    part: RequestPart,
+    recorded: Option(String),
+    requested: Option(String),
+  )
+}
+
+/// A recording near a request that no recording matches: the path of its
+/// file and the parts that differ, in the order origin, query, headers by
+/// name, body.
+pub type NearestRecording {
+  NearestRecording(path: String, differences: List(Difference))
+}
+
+/// What a playback recorder knows about a request that no recording
+/// matches. The client turns it into `client.NoRecording`.
+@internal
+pub type PlaybackMiss {
+  PlaybackMiss(
+    method: String,
+    url: String,
+    directory: String,
+    nearest: List(NearestRecording),
   )
 }
 
@@ -219,42 +307,39 @@ pub type RecorderBuilder {
 ///
 /// ## Example
 ///
-/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
+/// import dream_http_client/matching.{request_key}
 /// import dream_http_client/recorder.{
-///   directory, key, mode, request_transformer, response_transformer,
+///   type RecorderBuilder, Record, directory, key, mode, new, request_transformer,
+///   response_transformer,
 /// }
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{
+///   type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
+///   StreamingResponse,
+/// }
 ///
-/// pub fn drop_headers(
-///   request: recording.RecordedRequest,
-/// ) -> recording.RecordedRequest {
-///   recording.RecordedRequest(..request, headers: [])
+/// pub fn drop_headers(request: RecordedRequest) -> RecordedRequest {
+///   RecordedRequest(..request, headers: [])
 /// }
 ///
 /// pub fn drop_body(
-///   _request: recording.RecordedRequest,
-///   response: recording.RecordedResponse,
-/// ) -> recording.RecordedResponse {
+///   _request: RecordedRequest,
+///   response: RecordedResponse,
+/// ) -> RecordedResponse {
 ///   case response {
-///     recording.BlockingResponse(status, headers, _body) ->
-///       recording.BlockingResponse(status: status, headers: headers, body: <<>>)
-///     recording.StreamingResponse(..) -> response
+///     BlockingResponse(status, headers, _body) ->
+///       BlockingResponse(status: status, headers: headers, body: <<>>)
+///     StreamingResponse(..) -> response
 ///   }
 /// }
 ///
-/// pub fn record_builder(mocks_directory: String) -> recorder.RecorderBuilder {
-///   recorder.new()
+/// pub fn record_builder(mocks_directory: String) -> RecorderBuilder {
+///   new()
 ///   |> directory(mocks_directory)
-///   |> mode(recorder.Record)
-///   |> key(matching.request_key(
-///     method: True,
-///     url: True,
-///     headers: False,
-///     body: False,
-///   ))
+///   |> mode(Record)
+///   |> key(request_key(method: True, url: True, headers: False, body: False))
 ///   |> request_transformer(drop_headers)
 ///   |> response_transformer(drop_body)
 /// }
@@ -276,42 +361,39 @@ pub fn new() -> RecorderBuilder {
 ///
 /// ## Example
 ///
-/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
+/// import dream_http_client/matching.{request_key}
 /// import dream_http_client/recorder.{
-///   directory, key, mode, request_transformer, response_transformer,
+///   type RecorderBuilder, Record, directory, key, mode, new, request_transformer,
+///   response_transformer,
 /// }
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{
+///   type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
+///   StreamingResponse,
+/// }
 ///
-/// pub fn drop_headers(
-///   request: recording.RecordedRequest,
-/// ) -> recording.RecordedRequest {
-///   recording.RecordedRequest(..request, headers: [])
+/// pub fn drop_headers(request: RecordedRequest) -> RecordedRequest {
+///   RecordedRequest(..request, headers: [])
 /// }
 ///
 /// pub fn drop_body(
-///   _request: recording.RecordedRequest,
-///   response: recording.RecordedResponse,
-/// ) -> recording.RecordedResponse {
+///   _request: RecordedRequest,
+///   response: RecordedResponse,
+/// ) -> RecordedResponse {
 ///   case response {
-///     recording.BlockingResponse(status, headers, _body) ->
-///       recording.BlockingResponse(status: status, headers: headers, body: <<>>)
-///     recording.StreamingResponse(..) -> response
+///     BlockingResponse(status, headers, _body) ->
+///       BlockingResponse(status: status, headers: headers, body: <<>>)
+///     StreamingResponse(..) -> response
 ///   }
 /// }
 ///
-/// pub fn record_builder(mocks_directory: String) -> recorder.RecorderBuilder {
-///   recorder.new()
+/// pub fn record_builder(mocks_directory: String) -> RecorderBuilder {
+///   new()
 ///   |> directory(mocks_directory)
-///   |> mode(recorder.Record)
-///   |> key(matching.request_key(
-///     method: True,
-///     url: True,
-///     headers: False,
-///     body: False,
-///   ))
+///   |> mode(Record)
+///   |> key(request_key(method: True, url: True, headers: False, body: False))
 ///   |> request_transformer(drop_headers)
 ///   |> response_transformer(drop_body)
 /// }
@@ -329,42 +411,39 @@ pub fn directory(
 ///
 /// ## Example
 ///
-/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
+/// import dream_http_client/matching.{request_key}
 /// import dream_http_client/recorder.{
-///   directory, key, mode, request_transformer, response_transformer,
+///   type RecorderBuilder, Record, directory, key, mode, new, request_transformer,
+///   response_transformer,
 /// }
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{
+///   type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
+///   StreamingResponse,
+/// }
 ///
-/// pub fn drop_headers(
-///   request: recording.RecordedRequest,
-/// ) -> recording.RecordedRequest {
-///   recording.RecordedRequest(..request, headers: [])
+/// pub fn drop_headers(request: RecordedRequest) -> RecordedRequest {
+///   RecordedRequest(..request, headers: [])
 /// }
 ///
 /// pub fn drop_body(
-///   _request: recording.RecordedRequest,
-///   response: recording.RecordedResponse,
-/// ) -> recording.RecordedResponse {
+///   _request: RecordedRequest,
+///   response: RecordedResponse,
+/// ) -> RecordedResponse {
 ///   case response {
-///     recording.BlockingResponse(status, headers, _body) ->
-///       recording.BlockingResponse(status: status, headers: headers, body: <<>>)
-///     recording.StreamingResponse(..) -> response
+///     BlockingResponse(status, headers, _body) ->
+///       BlockingResponse(status: status, headers: headers, body: <<>>)
+///     StreamingResponse(..) -> response
 ///   }
 /// }
 ///
-/// pub fn record_builder(mocks_directory: String) -> recorder.RecorderBuilder {
-///   recorder.new()
+/// pub fn record_builder(mocks_directory: String) -> RecorderBuilder {
+///   new()
 ///   |> directory(mocks_directory)
-///   |> mode(recorder.Record)
-///   |> key(matching.request_key(
-///     method: True,
-///     url: True,
-///     headers: False,
-///     body: False,
-///   ))
+///   |> mode(Record)
+///   |> key(request_key(method: True, url: True, headers: False, body: False))
 ///   |> request_transformer(drop_headers)
 ///   |> response_transformer(drop_body)
 /// }
@@ -380,20 +459,20 @@ pub fn mode(builder: RecorderBuilder, mode: Mode) -> RecorderBuilder {
 /// case-sensitive. Any other text gives
 /// `Error("Unknown recorder mode: <text>. Expected one of: record, playback, passthrough")`.
 ///
-/// ### Start a recorder from a mode text <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_parse_mode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Start a recorder from a mode text <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_parse_mode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
 /// import dream_http_client/recorder.{
-///   type Recorder, directory, mode, parse_mode, start,
+///   type Recorder, directory, mode, new, parse_mode, start,
 /// }
-/// import gleam/result
+/// import gleam/result.{try}
 ///
 /// pub fn start_from_text(
 ///   mode_text: String,
 ///   mocks_directory: String,
 /// ) -> Result(Recorder, String) {
-///   use recorder_mode <- result.try(parse_mode(mode_text))
-///   recorder.new()
+///   use recorder_mode <- try(parse_mode(mode_text))
+///   new()
 ///   |> directory(mocks_directory)
 ///   |> mode(recorder_mode)
 ///   |> start()
@@ -426,42 +505,39 @@ pub fn parse_mode(text: String) -> Result(Mode, String) {
 ///
 /// ## Example
 ///
-/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
+/// import dream_http_client/matching.{request_key}
 /// import dream_http_client/recorder.{
-///   directory, key, mode, request_transformer, response_transformer,
+///   type RecorderBuilder, Record, directory, key, mode, new, request_transformer,
+///   response_transformer,
 /// }
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{
+///   type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
+///   StreamingResponse,
+/// }
 ///
-/// pub fn drop_headers(
-///   request: recording.RecordedRequest,
-/// ) -> recording.RecordedRequest {
-///   recording.RecordedRequest(..request, headers: [])
+/// pub fn drop_headers(request: RecordedRequest) -> RecordedRequest {
+///   RecordedRequest(..request, headers: [])
 /// }
 ///
 /// pub fn drop_body(
-///   _request: recording.RecordedRequest,
-///   response: recording.RecordedResponse,
-/// ) -> recording.RecordedResponse {
+///   _request: RecordedRequest,
+///   response: RecordedResponse,
+/// ) -> RecordedResponse {
 ///   case response {
-///     recording.BlockingResponse(status, headers, _body) ->
-///       recording.BlockingResponse(status: status, headers: headers, body: <<>>)
-///     recording.StreamingResponse(..) -> response
+///     BlockingResponse(status, headers, _body) ->
+///       BlockingResponse(status: status, headers: headers, body: <<>>)
+///     StreamingResponse(..) -> response
 ///   }
 /// }
 ///
-/// pub fn record_builder(mocks_directory: String) -> recorder.RecorderBuilder {
-///   recorder.new()
+/// pub fn record_builder(mocks_directory: String) -> RecorderBuilder {
+///   new()
 ///   |> directory(mocks_directory)
-///   |> mode(recorder.Record)
-///   |> key(matching.request_key(
-///     method: True,
-///     url: True,
-///     headers: False,
-///     body: False,
-///   ))
+///   |> mode(Record)
+///   |> key(request_key(method: True, url: True, headers: False, body: False))
 ///   |> request_transformer(drop_headers)
 ///   |> response_transformer(drop_body)
 /// }
@@ -477,42 +553,39 @@ pub fn key(builder: RecorderBuilder, key: MatchKey) -> RecorderBuilder {
 ///
 /// ## Example
 ///
-/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
+/// import dream_http_client/matching.{request_key}
 /// import dream_http_client/recorder.{
-///   directory, key, mode, request_transformer, response_transformer,
+///   type RecorderBuilder, Record, directory, key, mode, new, request_transformer,
+///   response_transformer,
 /// }
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{
+///   type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
+///   StreamingResponse,
+/// }
 ///
-/// pub fn drop_headers(
-///   request: recording.RecordedRequest,
-/// ) -> recording.RecordedRequest {
-///   recording.RecordedRequest(..request, headers: [])
+/// pub fn drop_headers(request: RecordedRequest) -> RecordedRequest {
+///   RecordedRequest(..request, headers: [])
 /// }
 ///
 /// pub fn drop_body(
-///   _request: recording.RecordedRequest,
-///   response: recording.RecordedResponse,
-/// ) -> recording.RecordedResponse {
+///   _request: RecordedRequest,
+///   response: RecordedResponse,
+/// ) -> RecordedResponse {
 ///   case response {
-///     recording.BlockingResponse(status, headers, _body) ->
-///       recording.BlockingResponse(status: status, headers: headers, body: <<>>)
-///     recording.StreamingResponse(..) -> response
+///     BlockingResponse(status, headers, _body) ->
+///       BlockingResponse(status: status, headers: headers, body: <<>>)
+///     StreamingResponse(..) -> response
 ///   }
 /// }
 ///
-/// pub fn record_builder(mocks_directory: String) -> recorder.RecorderBuilder {
-///   recorder.new()
+/// pub fn record_builder(mocks_directory: String) -> RecorderBuilder {
+///   new()
 ///   |> directory(mocks_directory)
-///   |> mode(recorder.Record)
-///   |> key(matching.request_key(
-///     method: True,
-///     url: True,
-///     headers: False,
-///     body: False,
-///   ))
+///   |> mode(Record)
+///   |> key(request_key(method: True, url: True, headers: False, body: False))
 ///   |> request_transformer(drop_headers)
 ///   |> response_transformer(drop_body)
 /// }
@@ -531,42 +604,39 @@ pub fn request_transformer(
 ///
 /// ## Example
 ///
-/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Build a record recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_builder_steps.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/matching
+/// import dream_http_client/matching.{request_key}
 /// import dream_http_client/recorder.{
-///   directory, key, mode, request_transformer, response_transformer,
+///   type RecorderBuilder, Record, directory, key, mode, new, request_transformer,
+///   response_transformer,
 /// }
-/// import dream_http_client/recording
+/// import dream_http_client/recording.{
+///   type RecordedRequest, type RecordedResponse, BlockingResponse, RecordedRequest,
+///   StreamingResponse,
+/// }
 ///
-/// pub fn drop_headers(
-///   request: recording.RecordedRequest,
-/// ) -> recording.RecordedRequest {
-///   recording.RecordedRequest(..request, headers: [])
+/// pub fn drop_headers(request: RecordedRequest) -> RecordedRequest {
+///   RecordedRequest(..request, headers: [])
 /// }
 ///
 /// pub fn drop_body(
-///   _request: recording.RecordedRequest,
-///   response: recording.RecordedResponse,
-/// ) -> recording.RecordedResponse {
+///   _request: RecordedRequest,
+///   response: RecordedResponse,
+/// ) -> RecordedResponse {
 ///   case response {
-///     recording.BlockingResponse(status, headers, _body) ->
-///       recording.BlockingResponse(status: status, headers: headers, body: <<>>)
-///     recording.StreamingResponse(..) -> response
+///     BlockingResponse(status, headers, _body) ->
+///       BlockingResponse(status: status, headers: headers, body: <<>>)
+///     StreamingResponse(..) -> response
 ///   }
 /// }
 ///
-/// pub fn record_builder(mocks_directory: String) -> recorder.RecorderBuilder {
-///   recorder.new()
+/// pub fn record_builder(mocks_directory: String) -> RecorderBuilder {
+///   new()
 ///   |> directory(mocks_directory)
-///   |> mode(recorder.Record)
-///   |> key(matching.request_key(
-///     method: True,
-///     url: True,
-///     headers: False,
-///     body: False,
-///   ))
+///   |> mode(Record)
+///   |> key(request_key(method: True, url: True, headers: False, body: False))
 ///   |> request_transformer(drop_headers)
 ///   |> response_transformer(drop_body)
 /// }
@@ -576,37 +646,6 @@ pub fn response_transformer(
   response_transformer: ResponseTransformer,
 ) -> RecorderBuilder {
   RecorderBuilder(..builder, response_transformer: response_transformer)
-}
-
-fn identity_request_transformer(
-  request: recording.RecordedRequest,
-) -> recording.RecordedRequest {
-  request
-}
-
-fn identity_response_transformer(
-  _request: recording.RecordedRequest,
-  response: recording.RecordedResponse,
-) -> recording.RecordedResponse {
-  response
-}
-
-/// Recorder process state
-type RecorderState {
-  RecorderState(
-    mode: Mode,
-    directory: String,
-    key: MatchKey,
-    request_transformer: RequestTransformer,
-    response_transformer: ResponseTransformer,
-    recordings: Dict(String, List(recording.Recording)),
-    // Playback mode: every recording with the path of its file, after the
-    // request transformer. A miss looks here for the nearest recordings.
-    files: List(#(String, recording.Recording)),
-    // Record mode: the files that were in the directory at start, by key.
-    // The first recording of a key in this run removes them.
-    earlier_files: Dict(String, List(String)),
-  )
 }
 
 /// Start a new recorder from a builder.
@@ -626,20 +665,22 @@ type RecorderState {
 ///
 /// ## Examples
 ///
-/// ### Start a playback recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_start.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+/// ### Start a playback recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_start.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/recorder.{directory, mode, start}
-/// import gleam/result
+/// import dream_http_client/recorder.{
+///   Playback, directory, is_record_mode, mode, new, start,
+/// }
+/// import gleam/result.{map}
 ///
 /// pub fn start_playback(mocks_directory: String) -> Result(Bool, String) {
-///   use rec <- result.map(
-///     recorder.new()
+///   use rec <- map(
+///     new()
 ///     |> directory(mocks_directory)
-///     |> mode(recorder.Playback)
+///     |> mode(Playback)
 ///     |> start(),
 ///   )
-///   recorder.is_record_mode(rec)
+///   is_record_mode(rec)
 /// }
 /// ```
 ///
@@ -679,13 +720,457 @@ pub fn start(builder: RecorderBuilder) -> Result(Recorder, String) {
   |> result.map_error(string.append("Failed to start recorder: ", _))
 }
 
+/// Add a recording to the recorder
+///
+/// Manually adds a recording to the recorder's in-memory state and saves it to disk
+/// immediately if in Record mode. This function is typically called automatically
+/// by the HTTP client when a request completes, but can be used directly for testing
+/// or manual recording creation.
+///
+/// ## Parameters
+///
+/// - `recorder`: The recorder to add the recording to
+/// - `rec`: The recording (request/response pair) to add
+///
+/// ## Behavior by Mode
+///
+/// - **Record mode**: Writes the recording to disk, keeps it in memory, and
+///   returns `Ok(Nil)` when the file is on disk. The file replaces the files
+///   that held the same key
+/// - **Playback mode**: No-op, returns `Ok(Nil)` (recordings loaded from disk
+///   at startup)
+/// - **Passthrough mode**: No-op, returns `Ok(Nil)` (no recording
+///   functionality)
+///
+/// ## Returns
+///
+/// - `Ok(Nil)`: the recording is on disk (or the mode keeps no recordings)
+/// - `Error(String)`: the write failed (`"Failed to save recording: ..."`), or
+///   the recorder did not answer within 5 seconds
+///
+/// ## Examples
+///
+/// ### Add a recording by hand <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_add_recording.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_http_client/recorder.{
+///   Record, add_recording, directory, get_recordings, mode, new, start,
+/// }
+/// import dream_http_client/recording.{BlockingResponse, RecordedRequest, Recording}
+/// import gleam/http.{Get, Https}
+/// import gleam/list.{length}
+/// import gleam/option.{None}
+/// import gleam/result.{map, try}
+///
+/// pub fn add_by_hand(mocks_directory: String) -> Result(Int, String) {
+///   use rec <- try(
+///     new()
+///     |> directory(mocks_directory)
+///     |> mode(Record)
+///     |> start(),
+///   )
+///
+///   // Manually add a recording
+///   let manual_recording =
+///     Recording(
+///       request: RecordedRequest(
+///         method: Get,
+///         scheme: Https,
+///         host: "api.example.com",
+///         port: None,
+///         path: "/users",
+///         query: None,
+///         headers: [],
+///         body: <<>>,
+///       ),
+///       response: BlockingResponse(status: 200, headers: [], body: <<
+///         "[]",
+///       >>),
+///     )
+///   // Returns when the recording is on disk, or with the write error
+///   use Nil <- map(add_recording(rec, manual_recording))
+///   length(get_recordings(rec))
+/// }
+/// ```
+///
+/// ## Notes
+///
+/// - The recording is on disk when this function returns `Ok(Nil)`: no need
+///   to call `stop()`, and a playback recorder started next finds it
+/// - If the write fails, the recording is not kept in memory either, so the
+///   same recording can be added again
+/// - An equal recording (the same key and an equal response) is not written
+///   twice
+/// - A recording with the same match key and a different response replaces
+///   the one before, in memory and on disk
+pub fn add_recording(
+  recorder: Recorder,
+  rec: Recording,
+) -> Result(Nil, String) {
+  let Recorder(subject) = recorder
+  let reply_subject = new_subject()
+  send(subject, AddRecording(rec, reply_subject))
+
+  case receive(reply_subject, 5000) {
+    Ok(saved) -> saved
+    Error(Nil) -> Error("Recorder did not save the recording within 5 seconds")
+  }
+}
+
+/// Check if recorder is in Record mode
+///
+/// Determines whether the recorder is configured to capture and save real HTTP
+/// requests/responses. Useful for conditional logic that only applies during recording.
+///
+/// ## Parameters
+///
+/// - `recorder`: The recorder to check
+///
+/// ## Returns
+///
+/// - `True`: Recorder is in Record mode
+/// - `False`: Recorder is in Playback or Passthrough mode
+///
+/// ## Examples
+///
+/// ### Check the mode <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_is_record_mode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_http_client/recorder.{
+///   Record, directory, is_record_mode, mode, new, start,
+/// }
+/// import gleam/result.{map}
+///
+/// pub fn recording_mode_active(mocks_directory: String) -> Result(Bool, String) {
+///   use rec <- map(
+///     new()
+///     |> directory(mocks_directory)
+///     |> mode(Record)
+///     |> start(),
+///   )
+///   is_record_mode(rec)
+/// }
+/// ```
+///
+/// ## Notes
+///
+/// - Returns `False` if the recorder process doesn't respond (safe default)
+/// - Timeout is 1 second - recorder should respond quickly
+pub fn is_record_mode(recorder: Recorder) -> Bool {
+  current_mode(recorder) == Ok(Record)
+}
+
+/// Apply the recorder's response transformer to a response.
+///
+/// ## Example
+///
+/// ### Scrub a response <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_transform_response.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_http_client/recorder.{
+///   Record, directory, mode, new, response_transformer, start, transform_response,
+/// }
+/// import dream_http_client/recording.{
+///   type RecordedRequest, type RecordedResponse, BlockingResponse,
+///   StreamingResponse,
+/// }
+/// import gleam/result.{map}
+///
+/// pub fn scrubbed(
+///   mocks_directory: String,
+///   request: RecordedRequest,
+///   response: RecordedResponse,
+/// ) -> Result(RecordedResponse, String) {
+///   use rec <- map(
+///     new()
+///     |> directory(mocks_directory)
+///     |> mode(Record)
+///     |> response_transformer(drop_body)
+///     |> start(),
+///   )
+///   transform_response(rec, request, response)
+/// }
+///
+/// fn drop_body(
+///   _request: RecordedRequest,
+///   response: RecordedResponse,
+/// ) -> RecordedResponse {
+///   case response {
+///     BlockingResponse(status, headers, _body) ->
+///       BlockingResponse(status: status, headers: headers, body: <<>>)
+///     StreamingResponse(..) -> response
+///   }
+/// }
+/// ```
+pub fn transform_response(
+  recorder: Recorder,
+  request: RecordedRequest,
+  response: RecordedResponse,
+) -> RecordedResponse {
+  let Recorder(subject) = recorder
+  let reply_subject = new_subject()
+  send(subject, TransformResponse(request, response, reply_subject))
+
+  case receive(reply_subject, 1000) {
+    Ok(transformed) -> transformed
+    Error(timeout_error) -> {
+      log_warning(
+        "Recorder did not respond to TransformResponse within 1 second: "
+        <> inspect(timeout_error),
+      )
+      response
+    }
+  }
+}
+
+/// Find a matching recording for a request
+///
+/// Searches for a recording that matches the given request based on the recorder's
+/// configured match key and request transformer. This is used internally by the HTTP client
+/// during playback, but can be called directly to check if a recording exists.
+///
+/// ## Parameters
+///
+/// - `recorder`: The recorder to search in
+/// - `request`: The request to find a matching recording for
+///
+/// ## Returns
+///
+/// - `Ok(Some(Recording))`: Matching recording found (unambiguous)
+/// - `Ok(None)`: No matching recording found (or not in Playback mode)
+/// - `Error(String)`: Playback lookup was ambiguous (multiple recordings share the same key)
+///
+/// ## Examples
+///
+/// ### Find a recording <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_find_recording.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_http_client/recorder.{
+///   Playback, directory, find_recording, mode, new, start,
+/// }
+/// import dream_http_client/recording.{RecordedRequest}
+/// import gleam/http.{Get, Http}
+/// import gleam/option.{None, Some}
+/// import gleam/result.{map}
+///
+/// pub fn look_up_text(mocks_directory: String) -> Result(String, String) {
+///   use rec <- map(
+///     new()
+///     |> directory(mocks_directory)
+///     |> mode(Playback)
+///     |> start(),
+///   )
+///
+///   let request =
+///     RecordedRequest(
+///       method: Get,
+///       scheme: Http,
+///       host: "localhost",
+///       port: Some(9876),
+///       path: "/text",
+///       query: None,
+///       headers: [],
+///       body: <<>>,
+///     )
+///
+///   case find_recording(rec, request) {
+///     Ok(Some(_recording)) -> "Found recording"
+///     Ok(None) -> "No recording found"
+///     Error(reason) -> "Ambiguous match: " <> reason
+///   }
+/// }
+/// ```
+///
+/// ## Notes
+///
+/// - Only works in Playback mode (returns `None` in other modes)
+/// - When it returns `None` in Playback mode, the client does not send the
+///   request: `send` and the stream functions fail with
+///   `client.NoRecording(method, url, directory, nearest)`. In Record and Passthrough mode the
+///   client sends the request to the network.
+/// - Matching uses the recorder's configured key + request transformer
+/// - Returns `None` if recorder doesn't respond (safe default)
+/// - Timeout is 1 second - recorder should respond quickly
+pub fn find_recording(
+  recorder: Recorder,
+  request: RecordedRequest,
+) -> Result(Option(Recording), String) {
+  let Recorder(subject) = recorder
+  let reply_subject = new_subject()
+  send(subject, FindRecording(request, reply_subject))
+
+  case receive(reply_subject, 1000) {
+    Ok(result) -> result
+    Error(timeout_error) -> {
+      // Process timeout (1 second) - recorder is not responding. Log the
+      // timeout and return None as a safe default.
+      log_warning(
+        "Recorder did not respond to FindRecording within 1 second: "
+        <> inspect(timeout_error),
+      )
+      Ok(None)
+    }
+  }
+}
+
+/// Get all recordings from the recorder
+///
+/// Retrieves all recordings currently stored in the recorder's in-memory state.
+/// In Playback mode, this returns all recordings loaded from disk at startup.
+/// In Record mode, this returns all recordings captured so far (including unsaved ones).
+///
+/// ## Parameters
+///
+/// - `recorder`: The recorder to get recordings from
+///
+/// ## Returns
+///
+/// - `List(Recording)`: All recordings in the recorder (empty list if none or error)
+///
+/// ## Examples
+///
+/// ### Read the captured recordings <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_get_recordings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_http_client/client.{host, path, port, scheme, send}
+/// import dream_http_client/recorder.{
+///   Record, directory, get_recordings, mode, start,
+/// }
+/// import gleam/http.{Http}
+/// import gleam/int.{to_string}
+/// import gleam/list.{length}
+/// import gleam/result.{map, map_error, try}
+/// import gleam/string.{inspect}
+///
+/// pub fn count_captured(mocks_directory: String) -> Result(String, String) {
+///   use rec <- try(
+///     recorder.new()
+///     |> directory(mocks_directory)
+///     |> mode(Record)
+///     |> start(),
+///   )
+///
+///   use _response <- map(
+///     client.new()
+///     |> scheme(Http)
+///     |> host("localhost")
+///     |> port(9876)
+///     |> path("/text")
+///     |> client.recorder(rec)
+///     |> send()
+///     |> map_error(inspect),
+///   )
+///
+///   let recordings = get_recordings(rec)
+///   "Captured " <> to_string(length(recordings)) <> " recordings"
+/// }
+/// ```
+///
+/// ## Notes
+///
+/// - Returns empty list if recorder doesn't respond (safe default)
+/// - In Record mode, every recording in the list is on disk
+/// - Timeout is 1 second - recorder should respond quickly
+pub fn get_recordings(recorder: Recorder) -> List(Recording) {
+  let Recorder(subject) = recorder
+  let reply_subject = new_subject()
+  send(subject, GetRecordings(reply_subject))
+
+  case receive(reply_subject, 1000) {
+    Ok(recordings) -> recordings
+    Error(timeout_error) -> {
+      // Process timeout (1 second) - recorder is not responding. Log the
+      // timeout and return an empty list as a safe default.
+      log_warning(
+        "Recorder did not respond to GetRecordings within 1 second: "
+        <> inspect(timeout_error),
+      )
+      []
+    }
+  }
+}
+
+/// Stop the recorder and cleanup
+///
+/// Stops the recorder's OTP actor process and releases resources. In Record mode,
+/// recordings are already saved to disk immediately when captured, so this function
+/// only performs cleanup. Calling `stop()` is optional but recommended for proper
+/// resource management.
+///
+/// ## Parameters
+///
+/// - `recorder`: The recorder to stop
+///
+/// ## Returns
+///
+/// - `Ok(Nil)`: Successfully stopped the recorder
+/// - `Error(String)`: Error message if the recorder doesn't respond within 5 seconds
+///
+/// ## Examples
+///
+/// ### Stop a recorder <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_recorder_stop.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_http_client/recorder.{Record, directory, mode, new, start, stop}
+/// import gleam/result.{try}
+///
+/// pub fn start_and_stop(mocks_directory: String) -> Result(String, String) {
+///   use rec <- try(
+///     new()
+///     |> directory(mocks_directory)
+///     |> mode(Record)
+///     |> start(),
+///   )
+///
+///   // Cleanup (optional: the recordings are already saved)
+///   case stop(rec) {
+///     Ok(_) -> Ok("Recorder stopped")
+///     Error(reason) -> Error("Failed to stop: " <> reason)
+///   }
+/// }
+/// ```
+///
+/// ## Notes
+///
+/// - A recorded call returns only when its recording is on disk - `stop()` is not required for persistence
+/// - This function is optional but recommended for proper resource cleanup
+/// - Timeout is 5 seconds - recorder should stop quickly
+/// - After calling `stop()`, the recorder handle is no longer valid
+pub fn stop(recorder: Recorder) -> Result(Nil, String) {
+  let Recorder(subject) = recorder
+  let reply_subject = new_subject()
+  send(subject, Stop(reply_subject))
+
+  case receive(reply_subject, 5000) {
+    Ok(result) -> result
+    Error(timeout_error) -> {
+      // Process timeout (5 seconds) - recorder is not responding. Include the
+      // timeout error details in the message.
+      Error(
+        "Recorder did not respond within 5 seconds: " <> inspect(timeout_error),
+      )
+    }
+  }
+}
+
+fn identity_request_transformer(request: RecordedRequest) -> RecordedRequest {
+  request
+}
+
+fn identity_response_transformer(
+  _request: RecordedRequest,
+  response: RecordedResponse,
+) -> RecordedResponse {
+  response
+}
+
 // A playback recorder starts with every recording in its directory, with
 // the path of its file, after the request transformer. The other modes
 // start with none.
 fn initial_playback_files(
   builder: RecorderBuilder,
   directory: String,
-) -> Result(List(#(String, recording.Recording)), String) {
+) -> Result(List(#(String, Recording)), String) {
   case builder.mode {
     Playback ->
       load_recording_files(directory)
@@ -741,9 +1226,9 @@ fn wrap_recorder_subject(
 }
 
 fn build_recordings_map(
-  files: List(#(String, recording.Recording)),
+  files: List(#(String, Recording)),
   key: MatchKey,
-) -> Dict(String, List(recording.Recording)) {
+) -> Dict(String, List(Recording)) {
   fold(files, dict.new(), fn(acc, file) {
     let transformed = file.1
     let signature = key(transformed.request)
@@ -755,23 +1240,23 @@ fn build_recordings_map(
 }
 
 fn transform_recording_request(
-  rec: recording.Recording,
+  rec: Recording,
   request_transformer: RequestTransformer,
-) -> recording.Recording {
-  let recording.Recording(request, response) = rec
+) -> Recording {
+  let Recording(request, response) = rec
   let request2 = request_transformer(request)
-  recording.Recording(request: request2, response: response)
+  Recording(request: request2, response: response)
 }
 
 fn transform_recording_for_persistence(
-  rec: recording.Recording,
+  rec: Recording,
   request_transformer: RequestTransformer,
   response_transformer: ResponseTransformer,
-) -> recording.Recording {
-  let recording.Recording(request, response) = rec
+) -> Recording {
+  let Recording(request, response) = rec
   let request2 = request_transformer(request)
   let response2 = response_transformer(request2, response)
-  recording.Recording(request: request2, response: response2)
+  Recording(request: request2, response: response2)
 }
 
 fn resolve_directory(
@@ -885,7 +1370,7 @@ fn handle_recorder_message(
 // each key: a new response replaces the one before.
 fn record_and_reply(
   state: RecorderState,
-  rec: recording.Recording,
+  rec: Recording,
   reply_to: Subject(Result(Nil, String)),
 ) -> Next(RecorderState, RecorderMessage) {
   let transformed =
@@ -915,7 +1400,7 @@ fn record_and_reply(
 // duplicate. The caller gets the removal or write error.
 fn save_and_reply(
   state: RecorderState,
-  transformed: recording.Recording,
+  transformed: Recording,
   key: String,
   reply_to: Subject(Result(Nil, String)),
 ) -> Next(RecorderState, RecorderMessage) {
@@ -942,48 +1427,23 @@ fn save_and_reply(
   }
 }
 
-type RecorderMessage {
-  AddRecording(
-    recording: recording.Recording,
-    reply_to: Subject(Result(Nil, String)),
-  )
-  FindRecording(
-    request: recording.RecordedRequest,
-    reply_to: Subject(Result(Option(recording.Recording), String)),
-  )
-  ExplainMiss(
-    request: recording.RecordedRequest,
-    reply_to: Subject(Option(PlaybackMiss)),
-  )
-  GetRecordings(reply_to: Subject(List(recording.Recording)))
-  CheckMode(reply_to: Subject(Mode))
-  TransformResponse(
-    request: recording.RecordedRequest,
-    response: recording.RecordedResponse,
-    reply_to: Subject(recording.RecordedResponse),
-  )
-  Stop(reply_to: Subject(Result(Nil, String)))
-}
-
-fn flatten_recordings(
-  lists: List(List(recording.Recording)),
-) -> List(recording.Recording) {
+fn flatten_recordings(lists: List(List(Recording))) -> List(Recording) {
   // Flatten while preserving order within each list as stored (newest-first).
   fold(lists, [], fn(acc, recs) { fold(recs, acc, fn(acc2, r) { [r, ..acc2] }) })
   |> reverse
 }
 
 fn resolve_ambiguous_recordings(
-  records: List(recording.Recording),
-) -> Result(Option(recording.Recording), Nil) {
+  records: List(Recording),
+) -> Result(Option(Recording), Nil) {
   case records {
     [] -> Ok(None)
     [first, ..rest] -> {
-      let recording.Recording(_, first_response) = first
+      let Recording(_, first_response) = first
       let all_equal =
         rest
         |> all(fn(rec) {
-          let recording.Recording(_, response) = rec
+          let Recording(_, response) = rec
           responses_equal(first_response, response)
         })
       case all_equal {
@@ -994,13 +1454,10 @@ fn resolve_ambiguous_recordings(
   }
 }
 
-fn responses_equal(
-  left: recording.RecordedResponse,
-  right: recording.RecordedResponse,
-) -> Bool {
+fn responses_equal(left: RecordedResponse, right: RecordedResponse) -> Bool {
   case left, right {
-    recording.BlockingResponse(status_a, headers_a, body_a),
-      recording.BlockingResponse(status_b, headers_b, body_b)
+    BlockingResponse(status_a, headers_a, body_a),
+      BlockingResponse(status_b, headers_b, body_b)
     ->
       status_a == status_b
       && headers_a == headers_b
@@ -1055,142 +1512,6 @@ fn replace_json_string_value(
   }
 }
 
-/// Add a recording to the recorder
-///
-/// Manually adds a recording to the recorder's in-memory state and saves it to disk
-/// immediately if in Record mode. This function is typically called automatically
-/// by the HTTP client when a request completes, but can be used directly for testing
-/// or manual recording creation.
-///
-/// ## Parameters
-///
-/// - `recorder`: The recorder to add the recording to
-/// - `rec`: The recording (request/response pair) to add
-///
-/// ## Behavior by Mode
-///
-/// - **Record mode**: Writes the recording to disk, keeps it in memory, and
-///   returns `Ok(Nil)` when the file is on disk. The file replaces the files
-///   that held the same key
-/// - **Playback mode**: No-op, returns `Ok(Nil)` (recordings loaded from disk
-///   at startup)
-/// - **Passthrough mode**: No-op, returns `Ok(Nil)` (no recording
-///   functionality)
-///
-/// ## Returns
-///
-/// - `Ok(Nil)`: the recording is on disk (or the mode keeps no recordings)
-/// - `Error(String)`: the write failed (`"Failed to save recording: ..."`), or
-///   the recorder did not answer within 5 seconds
-///
-/// ## Examples
-///
-/// ### Add a recording by hand <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_add_recording.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_http_client/recorder.{directory, mode, start}
-/// import dream_http_client/recording
-/// import gleam/http
-/// import gleam/list
-/// import gleam/option
-/// import gleam/result
-///
-/// pub fn add_by_hand(mocks_directory: String) -> Result(Int, String) {
-///   use rec <- result.try(
-///     recorder.new()
-///     |> directory(mocks_directory)
-///     |> mode(recorder.Record)
-///     |> start(),
-///   )
-///
-///   // Manually add a recording
-///   let manual_recording =
-///     recording.Recording(
-///       request: recording.RecordedRequest(
-///         method: http.Get,
-///         scheme: http.Https,
-///         host: "api.example.com",
-///         port: option.None,
-///         path: "/users",
-///         query: option.None,
-///         headers: [],
-///         body: <<>>,
-///       ),
-///       response: recording.BlockingResponse(status: 200, headers: [], body: <<
-///         "[]",
-///       >>),
-///     )
-///   // Returns when the recording is on disk, or with the write error
-///   use Nil <- result.map(recorder.add_recording(rec, manual_recording))
-///   list.length(recorder.get_recordings(rec))
-/// }
-/// ```
-///
-/// ## Notes
-///
-/// - The recording is on disk when this function returns `Ok(Nil)`: no need
-///   to call `stop()`, and a playback recorder started next finds it
-/// - If the write fails, the recording is not kept in memory either, so the
-///   same recording can be added again
-/// - An equal recording (the same key and an equal response) is not written
-///   twice
-/// - A recording with the same match key and a different response replaces
-///   the one before, in memory and on disk
-pub fn add_recording(
-  recorder: Recorder,
-  rec: recording.Recording,
-) -> Result(Nil, String) {
-  let Recorder(subject) = recorder
-  let reply_subject = new_subject()
-  send(subject, AddRecording(rec, reply_subject))
-
-  case receive(reply_subject, 5000) {
-    Ok(saved) -> saved
-    Error(Nil) -> Error("Recorder did not save the recording within 5 seconds")
-  }
-}
-
-/// Check if recorder is in Record mode
-///
-/// Determines whether the recorder is configured to capture and save real HTTP
-/// requests/responses. Useful for conditional logic that only applies during recording.
-///
-/// ## Parameters
-///
-/// - `recorder`: The recorder to check
-///
-/// ## Returns
-///
-/// - `True`: Recorder is in Record mode
-/// - `False`: Recorder is in Playback or Passthrough mode
-///
-/// ## Examples
-///
-/// ### Check the mode <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_is_record_mode.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_http_client/recorder.{directory, mode, start}
-/// import gleam/result
-///
-/// pub fn recording_mode_active(mocks_directory: String) -> Result(Bool, String) {
-///   use rec <- result.map(
-///     recorder.new()
-///     |> directory(mocks_directory)
-///     |> mode(recorder.Record)
-///     |> start(),
-///   )
-///   recorder.is_record_mode(rec)
-/// }
-/// ```
-///
-/// ## Notes
-///
-/// - Returns `False` if the recorder process doesn't respond (safe default)
-/// - Timeout is 1 second - recorder should respond quickly
-pub fn is_record_mode(recorder: Recorder) -> Bool {
-  current_mode(recorder) == Ok(Record)
-}
-
 /// True when the recorder is in playback mode. The client asks this when
 /// no recording matches a request: in playback mode the request fails with
 /// `NoRecording` and goes to no server.
@@ -1211,206 +1532,13 @@ fn current_mode(recorder: Recorder) -> Result(Mode, Nil) {
     Error(timeout_error) -> {
       // Process timeout (1 second) - recorder is not responding. Log the
       // timeout, and the caller treats the recorder as in no mode.
-      internal.log_warning(
+      log_warning(
         "Recorder did not respond to CheckMode within 1 second: "
         <> inspect(timeout_error),
       )
       Error(timeout_error)
     }
   }
-}
-
-/// Apply the recorder's response transformer to a response.
-///
-/// ## Example
-///
-/// ### Scrub a response <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_transform_response.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_http_client/recorder.{directory, mode, response_transformer, start}
-/// import dream_http_client/recording
-/// import gleam/result
-///
-/// fn drop_body(
-///   _request: recording.RecordedRequest,
-///   response: recording.RecordedResponse,
-/// ) -> recording.RecordedResponse {
-///   case response {
-///     recording.BlockingResponse(status, headers, _body) ->
-///       recording.BlockingResponse(status: status, headers: headers, body: <<>>)
-///     recording.StreamingResponse(..) -> response
-///   }
-/// }
-///
-/// pub fn scrubbed(
-///   mocks_directory: String,
-///   request: recording.RecordedRequest,
-///   response: recording.RecordedResponse,
-/// ) -> Result(recording.RecordedResponse, String) {
-///   use rec <- result.map(
-///     recorder.new()
-///     |> directory(mocks_directory)
-///     |> mode(recorder.Record)
-///     |> response_transformer(drop_body)
-///     |> start(),
-///   )
-///   recorder.transform_response(rec, request, response)
-/// }
-/// ```
-pub fn transform_response(
-  recorder: Recorder,
-  request: recording.RecordedRequest,
-  response: recording.RecordedResponse,
-) -> recording.RecordedResponse {
-  let Recorder(subject) = recorder
-  let reply_subject = new_subject()
-  send(subject, TransformResponse(request, response, reply_subject))
-
-  case receive(reply_subject, 1000) {
-    Ok(transformed) -> transformed
-    Error(timeout_error) -> {
-      internal.log_warning(
-        "Recorder did not respond to TransformResponse within 1 second: "
-        <> inspect(timeout_error),
-      )
-      response
-    }
-  }
-}
-
-/// Find a matching recording for a request
-///
-/// Searches for a recording that matches the given request based on the recorder's
-/// configured match key and request transformer. This is used internally by the HTTP client
-/// during playback, but can be called directly to check if a recording exists.
-///
-/// ## Parameters
-///
-/// - `recorder`: The recorder to search in
-/// - `request`: The request to find a matching recording for
-///
-/// ## Returns
-///
-/// - `Ok(Some(Recording))`: Matching recording found (unambiguous)
-/// - `Ok(None)`: No matching recording found (or not in Playback mode)
-/// - `Error(String)`: Playback lookup was ambiguous (multiple recordings share the same key)
-///
-/// ## Examples
-///
-/// ### Find a recording <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_find_recording.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_http_client/recorder.{directory, mode, start}
-/// import dream_http_client/recording
-/// import gleam/http
-/// import gleam/option
-/// import gleam/result
-///
-/// pub fn look_up_text(mocks_directory: String) -> Result(String, String) {
-///   use rec <- result.map(
-///     recorder.new()
-///     |> directory(mocks_directory)
-///     |> mode(recorder.Playback)
-///     |> start(),
-///   )
-///
-///   let request =
-///     recording.RecordedRequest(
-///       method: http.Get,
-///       scheme: http.Http,
-///       host: "localhost",
-///       port: option.Some(9876),
-///       path: "/text",
-///       query: option.None,
-///       headers: [],
-///       body: <<>>,
-///     )
-///
-///   case recorder.find_recording(rec, request) {
-///     Ok(option.Some(_recording)) -> "Found recording"
-///     Ok(option.None) -> "No recording found"
-///     Error(reason) -> "Ambiguous match: " <> reason
-///   }
-/// }
-/// ```
-///
-/// ## Notes
-///
-/// - Only works in Playback mode (returns `None` in other modes)
-/// - When it returns `None` in Playback mode, the client does not send the
-///   request: `send` and the stream functions fail with
-///   `client.NoRecording(method, url, directory, nearest)`. In Record and Passthrough mode the
-///   client sends the request to the network.
-/// - Matching uses the recorder's configured key + request transformer
-/// - Returns `None` if recorder doesn't respond (safe default)
-/// - Timeout is 1 second - recorder should respond quickly
-pub fn find_recording(
-  recorder: Recorder,
-  request: recording.RecordedRequest,
-) -> Result(Option(recording.Recording), String) {
-  let Recorder(subject) = recorder
-  let reply_subject = new_subject()
-  send(subject, FindRecording(request, reply_subject))
-
-  case receive(reply_subject, 1000) {
-    Ok(result) -> result
-    Error(timeout_error) -> {
-      // Process timeout (1 second) - recorder is not responding. Log the
-      // timeout and return None as a safe default.
-      internal.log_warning(
-        "Recorder did not respond to FindRecording within 1 second: "
-        <> inspect(timeout_error),
-      )
-      Ok(None)
-    }
-  }
-}
-
-/// A part of a request that a playback miss compares with a recording.
-///
-/// - `Origin` — the scheme, the host and the port, for example
-///   `http://localhost:19801`.
-/// - `Query` — the query string, without the `?`.
-/// - `Header(name)` — the values of one header, joined with `", "`.
-/// - `Body` — the body: its text when it is UTF-8, otherwise `base64:`
-///   and the base64 form.
-pub type RequestPart {
-  Origin
-  Query
-  Header(name: String)
-  Body
-}
-
-/// One part that differs between a recording and the request that no
-/// recording matches. `recorded` is the value in the recording and
-/// `requested` is the value in the request, both after the request
-/// transformer. `None` is a part that is not there: no query, no such
-/// header, or an empty body.
-pub type Difference {
-  Difference(
-    part: RequestPart,
-    recorded: Option(String),
-    requested: Option(String),
-  )
-}
-
-/// A recording near a request that no recording matches: the path of its
-/// file and the parts that differ, in the order origin, query, headers by
-/// name, body.
-pub type NearestRecording {
-  NearestRecording(path: String, differences: List(Difference))
-}
-
-/// What a playback recorder knows about a request that no recording
-/// matches. The client turns it into `client.NoRecording`.
-@internal
-pub type PlaybackMiss {
-  PlaybackMiss(
-    method: String,
-    url: String,
-    directory: String,
-    nearest: List(NearestRecording),
-  )
 }
 
 /// Explain a request that no recording matches. A playback recorder
@@ -1436,7 +1564,7 @@ pub type PlaybackMiss {
 @internal
 pub fn playback_miss(
   recorder: Recorder,
-  request: recording.RecordedRequest,
+  request: RecordedRequest,
 ) -> Option(PlaybackMiss) {
   let Recorder(subject) = recorder
   let reply_subject = new_subject()
@@ -1450,7 +1578,7 @@ const nearest_limit = 3
 
 fn explain_miss(
   state: RecorderState,
-  request: recording.RecordedRequest,
+  request: RecordedRequest,
 ) -> PlaybackMiss {
   let requested = state.request_transformer(request)
   let nearest =
@@ -1484,8 +1612,8 @@ fn compare_nearest(left: NearestRecording, right: NearestRecording) -> Order {
 // changes when the request takes the recorded value of the part.
 fn differences(
   key: MatchKey,
-  recorded: recording.RecordedRequest,
-  requested: recording.RecordedRequest,
+  recorded: RecordedRequest,
+  requested: RecordedRequest,
 ) -> List(Difference) {
   let requested_key = key(requested)
   let seen = fn(part, recorded_value, requested_value, swapped) {
@@ -1499,7 +1627,7 @@ fn differences(
       Origin,
       Some(origin_of(recorded)),
       Some(origin_of(requested)),
-      recording.RecordedRequest(
+      RecordedRequest(
         ..requested,
         scheme: recorded.scheme,
         host: recorded.host,
@@ -1511,7 +1639,7 @@ fn differences(
       Query,
       recorded.query,
       requested.query,
-      recording.RecordedRequest(..requested, query: recorded.query),
+      RecordedRequest(..requested, query: recorded.query),
     )
   let headers =
     list.append(recorded.headers, requested.headers)
@@ -1523,7 +1651,7 @@ fn differences(
         Header(name),
         header_values(recorded.headers, name),
         header_values(requested.headers, name),
-        recording.RecordedRequest(
+        RecordedRequest(
           ..requested,
           headers: list.append(
             filter(requested.headers, fn(header) { header.0 != name }),
@@ -1537,12 +1665,12 @@ fn differences(
       Body,
       body_value(recorded.body),
       body_value(requested.body),
-      recording.RecordedRequest(..requested, body: recorded.body),
+      RecordedRequest(..requested, body: recorded.body),
     )
   flatten([origin, query, headers, body])
 }
 
-fn origin_of(request: recording.RecordedRequest) -> String {
+fn origin_of(request: RecordedRequest) -> String {
   let port = case request.port {
     Some(port) -> ":" <> int.to_string(port)
     None -> ""
@@ -1550,7 +1678,7 @@ fn origin_of(request: recording.RecordedRequest) -> String {
   scheme_to_string(request.scheme) <> "://" <> request.host <> port
 }
 
-fn query_suffix(request: recording.RecordedRequest) -> String {
+fn query_suffix(request: RecordedRequest) -> String {
   case request.query {
     Some(query) -> "?" <> query
     None -> ""
@@ -1574,143 +1702,5 @@ fn body_value(body: BitArray) -> Option(String) {
     0, _ -> None
     _, Ok(text) -> Some(text)
     _, Error(Nil) -> Some("base64:" <> base64_encode(body, True))
-  }
-}
-
-/// Get all recordings from the recorder
-///
-/// Retrieves all recordings currently stored in the recorder's in-memory state.
-/// In Playback mode, this returns all recordings loaded from disk at startup.
-/// In Record mode, this returns all recordings captured so far (including unsaved ones).
-///
-/// ## Parameters
-///
-/// - `recorder`: The recorder to get recordings from
-///
-/// ## Returns
-///
-/// - `List(Recording)`: All recordings in the recorder (empty list if none or error)
-///
-/// ## Examples
-///
-/// ### Read the captured recordings <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_get_recordings.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_http_client/client
-/// import dream_http_client/recorder.{directory, mode, start}
-/// import gleam/http
-/// import gleam/int
-/// import gleam/list
-/// import gleam/result
-/// import gleam/string
-///
-/// pub fn count_captured(mocks_directory: String) -> Result(String, String) {
-///   use rec <- result.try(
-///     recorder.new()
-///     |> directory(mocks_directory)
-///     |> mode(recorder.Record)
-///     |> start(),
-///   )
-///
-///   use _response <- result.map(
-///     client.new()
-///     |> client.scheme(http.Http)
-///     |> client.host("localhost")
-///     |> client.port(9876)
-///     |> client.path("/text")
-///     |> client.recorder(rec)
-///     |> client.send()
-///     |> result.map_error(string.inspect),
-///   )
-///
-///   let recordings = recorder.get_recordings(rec)
-///   "Captured " <> int.to_string(list.length(recordings)) <> " recordings"
-/// }
-/// ```
-///
-/// ## Notes
-///
-/// - Returns empty list if recorder doesn't respond (safe default)
-/// - In Record mode, every recording in the list is on disk
-/// - Timeout is 1 second - recorder should respond quickly
-pub fn get_recordings(recorder: Recorder) -> List(recording.Recording) {
-  let Recorder(subject) = recorder
-  let reply_subject = new_subject()
-  send(subject, GetRecordings(reply_subject))
-
-  case receive(reply_subject, 1000) {
-    Ok(recordings) -> recordings
-    Error(timeout_error) -> {
-      // Process timeout (1 second) - recorder is not responding. Log the
-      // timeout and return an empty list as a safe default.
-      internal.log_warning(
-        "Recorder did not respond to GetRecordings within 1 second: "
-        <> inspect(timeout_error),
-      )
-      []
-    }
-  }
-}
-
-/// Stop the recorder and cleanup
-///
-/// Stops the recorder's OTP actor process and releases resources. In Record mode,
-/// recordings are already saved to disk immediately when captured, so this function
-/// only performs cleanup. Calling `stop()` is optional but recommended for proper
-/// resource management.
-///
-/// ## Parameters
-///
-/// - `recorder`: The recorder to stop
-///
-/// ## Returns
-///
-/// - `Ok(Nil)`: Successfully stopped the recorder
-/// - `Error(String)`: Error message if the recorder doesn't respond within 5 seconds
-///
-/// ## Examples
-///
-/// ### Stop a recorder <a href="https://github.com/TrustBound/dream_http_client/blob/6.1.0/test/snippets/doc_recorder_stop.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
-///
-/// ```gleam
-/// import dream_http_client/recorder.{directory, mode, start}
-/// import gleam/result
-///
-/// pub fn start_and_stop(mocks_directory: String) -> Result(String, String) {
-///   use rec <- result.try(
-///     recorder.new()
-///     |> directory(mocks_directory)
-///     |> mode(recorder.Record)
-///     |> start(),
-///   )
-///
-///   // Cleanup (optional: the recordings are already saved)
-///   case recorder.stop(rec) {
-///     Ok(_) -> Ok("Recorder stopped")
-///     Error(reason) -> Error("Failed to stop: " <> reason)
-///   }
-/// }
-/// ```
-///
-/// ## Notes
-///
-/// - A recorded call returns only when its recording is on disk - `stop()` is not required for persistence
-/// - This function is optional but recommended for proper resource cleanup
-/// - Timeout is 5 seconds - recorder should stop quickly
-/// - After calling `stop()`, the recorder handle is no longer valid
-pub fn stop(recorder: Recorder) -> Result(Nil, String) {
-  let Recorder(subject) = recorder
-  let reply_subject = new_subject()
-  send(subject, Stop(reply_subject))
-
-  case receive(reply_subject, 5000) {
-    Ok(result) -> result
-    Error(timeout_error) -> {
-      // Process timeout (5 seconds) - recorder is not responding. Include the
-      // timeout error details in the message.
-      Error(
-        "Recorder did not respond within 5 seconds: " <> inspect(timeout_error),
-      )
-    }
   }
 }

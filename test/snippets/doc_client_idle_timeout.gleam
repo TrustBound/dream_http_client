@@ -1,7 +1,9 @@
-import dream_http_client/client
+import dream_http_client/client.{
+  configure_transport, idle_timeout, transport_config,
+}
 
 pub fn keep_idle_connections() -> Nil {
-  client.transport_config()
-  |> client.idle_timeout(120_000)
-  |> client.configure_transport()
+  transport_config()
+  |> idle_timeout(120_000)
+  |> configure_transport()
 }

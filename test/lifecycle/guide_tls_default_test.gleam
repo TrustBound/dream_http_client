@@ -3,14 +3,17 @@
 //// global transport configuration, so they run with the lifecycle suites,
 //// one test at a time.
 
-import dream_http_client/client.{ConnectFailed, RequestError}
+import dream_http_client/client.{
+  ConnectFailed, RequestError, configure_transport, host, new, port,
+  transport_config,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/application.{restart_application}
-import fixtures/tls_server
-import gleam/result
-import gleam/string
+import fixtures/tls_server.{with}
+import gleam/result.{map}
+import gleam/string.{starts_with}
 import snippets/guide_tls_default.{trust_company_ca}
 import snippets/guide_tls_request.{fetch_greeting, internal_api}
 
@@ -19,17 +22,16 @@ pub fn tests() -> TestSuite {
     it("step 4: a request with no file trusts the default", fn() {
       // Arrange
       restart_application()
-      use certificates <- tls_server.with(19_988)
+      use certificates <- with(19_988)
       trust_company_ca(certificates.certificate_authority)
       let api =
-        client.new()
-        |> client.host("localhost")
-        |> client.port(certificates.port)
+        new()
+        |> host("localhost")
+        |> port(certificates.port)
 
       // Act
-      let greeting =
-        fetch_greeting(api) |> result.map(fn(response) { response.body })
-      client.configure_transport(client.transport_config())
+      let greeting = fetch_greeting(api) |> map(fn(response) { response.body })
+      configure_transport(transport_config())
 
       // Assert
       greeting
@@ -40,7 +42,7 @@ pub fn tests() -> TestSuite {
     it("step 4: the file of the request wins over the default", fn() {
       // Arrange
       restart_application()
-      use certificates <- tls_server.with(19_989)
+      use certificates <- with(19_989)
       trust_company_ca(certificates.certificate_authority)
       let api =
         internal_api(
@@ -51,10 +53,10 @@ pub fn tests() -> TestSuite {
       // Act
       let rejected = case fetch_greeting(api) {
         Error(RequestError(ConnectFailed(reason: reason))) ->
-          string.starts_with(reason, "{tls_alert,{unknown_ca,")
+          starts_with(reason, "{tls_alert,{unknown_ca,")
         _ -> False
       }
-      client.configure_transport(client.transport_config())
+      configure_transport(transport_config())
 
       // Assert
       rejected

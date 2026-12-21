@@ -1,7 +1,7 @@
-import dream_http_client/client
-import gleam/http.{Http}
+import dream_http_client/client.{get_scheme, new, scheme}
+import gleam/http.{type Scheme, Http}
 
-pub fn request_scheme() -> http.Scheme {
-  let request = client.new() |> client.scheme(Http)
-  client.get_scheme(request)
+pub fn request_scheme() -> Scheme {
+  let request = new() |> scheme(Http)
+  get_scheme(request)
 }

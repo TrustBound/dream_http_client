@@ -1,32 +1,34 @@
-import dream_http_client/recorder.{directory, mode, start}
-import dream_http_client/recording
-import gleam/http
-import gleam/option
-import gleam/result
+import dream_http_client/recorder.{
+  Playback, directory, find_recording, mode, new, start,
+}
+import dream_http_client/recording.{RecordedRequest}
+import gleam/http.{Get, Http}
+import gleam/option.{None, Some}
+import gleam/result.{map}
 
 pub fn look_up_text(mocks_directory: String) -> Result(String, String) {
-  use rec <- result.map(
-    recorder.new()
+  use rec <- map(
+    new()
     |> directory(mocks_directory)
-    |> mode(recorder.Playback)
+    |> mode(Playback)
     |> start(),
   )
 
   let request =
-    recording.RecordedRequest(
-      method: http.Get,
-      scheme: http.Http,
+    RecordedRequest(
+      method: Get,
+      scheme: Http,
       host: "localhost",
-      port: option.Some(9876),
+      port: Some(9876),
       path: "/text",
-      query: option.None,
+      query: None,
       headers: [],
       body: <<>>,
     )
 
-  case recorder.find_recording(rec, request) {
-    Ok(option.Some(_recording)) -> "Found recording"
-    Ok(option.None) -> "No recording found"
+  case find_recording(rec, request) {
+    Ok(Some(_recording)) -> "Found recording"
+    Ok(None) -> "No recording found"
     Error(reason) -> "Ambiguous match: " <> reason
   }
 }

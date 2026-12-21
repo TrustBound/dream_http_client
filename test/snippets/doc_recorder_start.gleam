@@ -1,12 +1,14 @@
-import dream_http_client/recorder.{directory, mode, start}
-import gleam/result
+import dream_http_client/recorder.{
+  Playback, directory, is_record_mode, mode, new, start,
+}
+import gleam/result.{map}
 
 pub fn start_playback(mocks_directory: String) -> Result(Bool, String) {
-  use rec <- result.map(
-    recorder.new()
+  use rec <- map(
+    new()
     |> directory(mocks_directory)
-    |> mode(recorder.Playback)
+    |> mode(Playback)
     |> start(),
   )
-  recorder.is_record_mode(rec)
+  is_record_mode(rec)
 }

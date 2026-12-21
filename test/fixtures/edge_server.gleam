@@ -2,10 +2,17 @@
 //// empty bodies, closed connections, redirect loops, and HTTP/2
 //// RST_STREAM, GOAWAY and connection errors. See `edge_server_ffi.erl` for the scenarios.
 
-import dream_http_client/client
-import gleam/erlang/process
-import gleam/http
-import gleam/int
+import dream_http_client/client.{
+  type ClientRequest, certificate_authority_file, host, method, new, path,
+  scheme,
+}
+import gleam/erlang/process.{type Pid}
+import gleam/http.{Get, Http, Https}
+import gleam/int.{to_string}
+
+type UniqueOption {
+  Positive
+}
 
 /// Start a server for `scenario` on a free port, call `body` with the port,
 /// then stop the server and its connections.
@@ -19,7 +26,7 @@ pub fn with(scenario: String, body: fn(Int) -> a) -> a {
 /// Start a TLS server for an `h2s_` scenario that offers only h2 with ALPN,
 /// call `body` with a `GET https://localhost:<port>/` request that trusts
 /// the test certificate authority, then stop the server.
-pub fn with_tls(scenario: String, body: fn(client.ClientRequest) -> a) -> a {
+pub fn with_tls(scenario: String, body: fn(ClientRequest) -> a) -> a {
   // New files for each server: Erlang's ssl caches certificate files by
   // path, so a second server must not reuse the paths of the first.
   let #(certfile, keyfile, certificate_authority, _other) =
@@ -27,26 +34,26 @@ pub fn with_tls(scenario: String, body: fn(client.ClientRequest) -> a) -> a {
       "build/test_tls/edge_"
       <> scenario
       <> "_"
-      <> int.to_string(unique_integer([Positive])),
+      <> to_string(unique_integer([Positive])),
     )
   let server = start_tls(scenario, certfile, keyfile)
   let request =
     request(server.0)
-    |> client.scheme(http.Https)
-    |> client.certificate_authority_file(certificate_authority)
+    |> scheme(Https)
+    |> certificate_authority_file(certificate_authority)
   let result = body(request)
   stop(server)
   result
 }
 
 /// A `GET http://localhost:<port>/` request.
-pub fn request(port: Int) -> client.ClientRequest {
-  client.new()
-  |> client.method(http.Get)
-  |> client.scheme(http.Http)
-  |> client.host("localhost")
+pub fn request(port: Int) -> ClientRequest {
+  new()
+  |> method(Get)
+  |> scheme(Http)
+  |> host("localhost")
   |> client.port(port)
-  |> client.path("/")
+  |> path("/")
 }
 
 /// Wait until the client has a connection to `port` with a request on it,
@@ -82,18 +89,10 @@ pub fn suspend_connections(port: Int) -> Int
 pub fn lose_connections(port: Int) -> Int
 
 @external(erlang, "edge_server_ffi", "start")
-fn start(scenario: String) -> #(Int, process.Pid)
+fn start(scenario: String) -> #(Int, Pid)
 
 @external(erlang, "edge_server_ffi", "start_tls")
-fn start_tls(
-  scenario: String,
-  certfile: String,
-  keyfile: String,
-) -> #(Int, process.Pid)
-
-type UniqueOption {
-  Positive
-}
+fn start_tls(scenario: String, certfile: String, keyfile: String) -> #(Int, Pid)
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(UniqueOption)) -> Int
@@ -102,4 +101,4 @@ fn unique_integer(options: List(UniqueOption)) -> Int
 fn write_certificates(directory: String) -> #(String, String, String, String)
 
 @external(erlang, "edge_server_ffi", "stop")
-fn stop(server: #(Int, process.Pid)) -> Nil
+fn stop(server: #(Int, Pid)) -> Nil

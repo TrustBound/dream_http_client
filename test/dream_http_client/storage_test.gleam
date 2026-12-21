@@ -1,27 +1,33 @@
-import dream_http_client/matching
-import dream_http_client/recording
-import dream_http_client/storage
+import dream_http_client/matching.{request_key}
+import dream_http_client/recording.{BlockingResponse, RecordedRequest, Recording}
+import dream_http_client/storage.{
+  load_recordings, save_recording_immediately, save_recordings,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/recorded
-import fixtures/temp_directory
-import gleam/http
-import gleam/list
+import fixtures/recorded.{recording_at, text_recording, text_request}
+import fixtures/temp_directory.{path, root}
+import gleam/http.{
+  Connect, Delete, Head, Options, Other, Patch, Post, Put, Trace,
+}
+import gleam/list.{sort}
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
-import simplifile
+import gleam/string.{compare, slice}
+import simplifile.{
+  create_directory_all, read_directory, set_permissions_octal, write,
+}
 
 pub fn tests() -> TestSuite {
   describe("dream_http_client/storage", [
     group("load_recordings", [
       it("returns an empty list for a missing directory", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_missing")
+        let directory = path("storage_missing")
 
         // Act
-        let loaded = storage.load_recordings(directory)
+        let loaded = load_recordings(directory)
 
         // Assert
         loaded
@@ -34,16 +40,16 @@ pub fn tests() -> TestSuite {
         let directory = "test/fixtures/api"
 
         // Act
-        let loaded = storage.load_recordings(directory)
+        let loaded = load_recordings(directory)
 
         // Assert
         loaded
         |> should
         |> be_equal(
           Ok([
-            recording.Recording(
-              request: recorded.text_request(),
-              response: recording.BlockingResponse(
+            Recording(
+              request: text_request(),
+              response: BlockingResponse(
                 status: 200,
                 headers: [#("Content-Type", "text/plain")],
                 body: <<"Recorded text from the fixture">>,
@@ -55,13 +61,12 @@ pub fn tests() -> TestSuite {
       }),
       it("returns an error when the directory is a file", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_load_file")
-        let assert Ok(Nil) =
-          simplifile.create_directory_all(temp_directory.root)
-        let assert Ok(Nil) = simplifile.write(directory, "not a directory")
+        let directory = path("storage_load_file")
+        let assert Ok(Nil) = create_directory_all(root)
+        let assert Ok(Nil) = write(directory, "not a directory")
 
         // Act
-        let loaded = storage.load_recordings(directory)
+        let loaded = load_recordings(directory)
 
         // Assert
         loaded
@@ -73,12 +78,11 @@ pub fn tests() -> TestSuite {
       }),
       it("returns an error for a .json entry that cannot be read", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_load_unreadable")
-        let assert Ok(Nil) =
-          simplifile.create_directory_all(directory <> "/folder.json")
+        let directory = path("storage_load_unreadable")
+        let assert Ok(Nil) = create_directory_all(directory <> "/folder.json")
 
         // Act
-        let loaded = storage.load_recordings(directory)
+        let loaded = load_recordings(directory)
 
         // Assert
         loaded
@@ -90,12 +94,12 @@ pub fn tests() -> TestSuite {
       }),
       it("returns an error for a file that is not JSON", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_load_invalid")
-        let assert Ok(Nil) = simplifile.create_directory_all(directory)
-        let assert Ok(Nil) = simplifile.write(directory <> "/bad.json", "nope")
+        let directory = path("storage_load_invalid")
+        let assert Ok(Nil) = create_directory_all(directory)
+        let assert Ok(Nil) = write(directory <> "/bad.json", "nope")
 
         // Act
-        let loaded = storage.load_recordings(directory)
+        let loaded = load_recordings(directory)
 
         // Assert
         loaded
@@ -109,16 +113,16 @@ pub fn tests() -> TestSuite {
       }),
       it("returns an error for a file with no entries", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_load_empty")
-        let assert Ok(Nil) = simplifile.create_directory_all(directory)
+        let directory = path("storage_load_empty")
+        let assert Ok(Nil) = create_directory_all(directory)
         let assert Ok(Nil) =
-          simplifile.write(
+          write(
             directory <> "/empty.json",
             "{\"version\":\"1.0\",\"entries\":[]}",
           )
 
         // Act
-        let loaded = storage.load_recordings(directory)
+        let loaded = load_recordings(directory)
 
         // Assert
         loaded
@@ -130,12 +134,12 @@ pub fn tests() -> TestSuite {
       }),
       it("ignores files that do not end in .json", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_load_other_files")
-        let assert Ok(Nil) = simplifile.create_directory_all(directory)
-        let assert Ok(Nil) = simplifile.write(directory <> "/notes.txt", "x")
+        let directory = path("storage_load_other_files")
+        let assert Ok(Nil) = create_directory_all(directory)
+        let assert Ok(Nil) = write(directory <> "/notes.txt", "x")
 
         // Act
-        let loaded = storage.load_recordings(directory)
+        let loaded = load_recordings(directory)
 
         // Assert
         loaded
@@ -147,76 +151,59 @@ pub fn tests() -> TestSuite {
     group("save_recordings", [
       it("saves a recording that load_recordings reads back", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_save_one")
+        let directory = path("storage_save_one")
         let assert Ok(Nil) =
-          storage.save_recordings(
+          save_recordings(
             directory,
-            [recorded.text_recording()],
-            matching.request_key(
-              method: True,
-              url: True,
-              headers: False,
-              body: False,
-            ),
+            [text_recording()],
+            request_key(method: True, url: True, headers: False, body: False),
           )
 
         // Act
-        let loaded = storage.load_recordings(directory)
+        let loaded = load_recordings(directory)
 
         // Assert
         loaded
         |> should
-        |> be_equal(Ok([recorded.text_recording()]))
+        |> be_equal(Ok([text_recording()]))
         |> or_fail_with("The saved recording should load")
       }),
       it("saves every recording", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_save_many")
-        let second = recorded.recording_at("/stream", None, "Stream response")
+        let directory = path("storage_save_many")
+        let second = recording_at("/stream", None, "Stream response")
         let assert Ok(Nil) =
-          storage.save_recordings(
+          save_recordings(
             directory,
-            [recorded.text_recording(), second],
-            matching.request_key(
-              method: True,
-              url: True,
-              headers: False,
-              body: False,
-            ),
+            [text_recording(), second],
+            request_key(method: True, url: True, headers: False, body: False),
           )
 
         // Act
         let loaded =
-          storage.load_recordings(directory)
+          load_recordings(directory)
           |> result.map(
-            list.sort(_, fn(a, b) {
-              string.compare(a.request.path, b.request.path)
-            }),
+            sort(_, fn(a, b) { compare(a.request.path, b.request.path) }),
           )
 
         // Assert
         loaded
         |> should
-        |> be_equal(Ok([second, recorded.text_recording()]))
+        |> be_equal(Ok([second, text_recording()]))
         |> or_fail_with("Both recordings should load")
       }),
       it("names the file method, host, path and key hash", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_filename")
+        let directory = path("storage_filename")
 
         // Act
         let assert Ok(Nil) =
-          storage.save_recordings(
+          save_recordings(
             directory,
-            [recorded.text_recording()],
-            matching.request_key(
-              method: True,
-              url: True,
-              headers: False,
-              body: False,
-            ),
+            [text_recording()],
+            request_key(method: True, url: True, headers: False, body: False),
           )
-        let files = simplifile.read_directory(directory)
+        let files = read_directory(directory)
 
         // Assert
         files
@@ -226,26 +213,20 @@ pub fn tests() -> TestSuite {
       }),
       it("writes a file per query string", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_query")
-        let first = recorded.recording_at("/text", Some("a=1"), "Hello, World!")
-        let second =
-          recorded.recording_at("/text", Some("a=2"), "Hello, World!")
+        let directory = path("storage_query")
+        let first = recording_at("/text", Some("a=1"), "Hello, World!")
+        let second = recording_at("/text", Some("a=2"), "Hello, World!")
 
         // Act
         let assert Ok(Nil) =
-          storage.save_recordings(
+          save_recordings(
             directory,
             [first, second],
-            matching.request_key(
-              method: True,
-              url: True,
-              headers: False,
-              body: False,
-            ),
+            request_key(method: True, url: True, headers: False, body: False),
           )
         let files =
-          simplifile.read_directory(directory)
-          |> result.map(list.sort(_, string.compare))
+          read_directory(directory)
+          |> result.map(sort(_, compare))
 
         // Assert
         files
@@ -260,21 +241,16 @@ pub fn tests() -> TestSuite {
       }),
       it("overwrites the file of the same request", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_overwrite")
+        let directory = path("storage_overwrite")
 
         // Act
         let assert Ok(Nil) =
-          storage.save_recordings(
+          save_recordings(
             directory,
-            [recorded.text_recording(), recorded.text_recording()],
-            matching.request_key(
-              method: True,
-              url: True,
-              headers: False,
-              body: False,
-            ),
+            [text_recording(), text_recording()],
+            request_key(method: True, url: True, headers: False, body: False),
           )
-        let files = simplifile.read_directory(directory)
+        let files = read_directory(directory)
 
         // Assert
         files
@@ -284,23 +260,18 @@ pub fn tests() -> TestSuite {
       }),
       it("replaces characters that are not safe in a file name", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_sanitize")
+        let directory = path("storage_sanitize")
         let unsafe =
-          recorded.recording_at("/api/users?id=1&x=y z", None, "Hello, World!")
+          recording_at("/api/users?id=1&x=y z", None, "Hello, World!")
 
         // Act
         let assert Ok(Nil) =
-          storage.save_recordings(
+          save_recordings(
             directory,
             [unsafe],
-            matching.request_key(
-              method: True,
-              url: True,
-              headers: False,
-              body: False,
-            ),
+            request_key(method: True, url: True, headers: False, body: False),
           )
-        let files = simplifile.read_directory(directory)
+        let files = read_directory(directory)
 
         // Assert
         files
@@ -312,9 +283,9 @@ pub fn tests() -> TestSuite {
       }),
       it("cuts the path part of the name to 50 characters", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_long_path")
+        let directory = path("storage_long_path")
         let long =
-          recorded.recording_at(
+          recording_at(
             "/api/v1/users/12345/profile/settings/notifications/preferences/email/weekly",
             None,
             "Hello, World!",
@@ -322,17 +293,12 @@ pub fn tests() -> TestSuite {
 
         // Act
         let assert Ok(Nil) =
-          storage.save_recordings(
+          save_recordings(
             directory,
             [long],
-            matching.request_key(
-              method: True,
-              url: True,
-              headers: False,
-              body: False,
-            ),
+            request_key(method: True, url: True, headers: False, body: False),
           )
-        let files = simplifile.read_directory(directory)
+        let files = read_directory(directory)
 
         // Assert
         files
@@ -346,23 +312,14 @@ pub fn tests() -> TestSuite {
       }),
       it("uses the key function for the key hash", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_key_hash")
+        let directory = path("storage_key_hash")
         let method_only =
-          matching.request_key(
-            method: True,
-            url: False,
-            headers: False,
-            body: False,
-          )
+          request_key(method: True, url: False, headers: False, body: False)
 
         // Act
         let assert Ok(Nil) =
-          storage.save_recordings(
-            directory,
-            [recorded.text_recording()],
-            method_only,
-          )
-        let files = simplifile.read_directory(directory)
+          save_recordings(directory, [text_recording()], method_only)
+        let files = read_directory(directory)
 
         // Assert
         files
@@ -372,22 +329,18 @@ pub fn tests() -> TestSuite {
       }),
       it("uses the uppercase name of an Other method", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_other_method")
+        let directory = path("storage_other_method")
         let purge =
-          recording.Recording(
-            ..recorded.text_recording(),
-            request: recording.RecordedRequest(
-              ..recorded.text_request(),
-              method: http.Other("purge"),
-            ),
+          Recording(
+            ..text_recording(),
+            request: RecordedRequest(..text_request(), method: Other("purge")),
           )
 
         // Act
-        let assert Ok(Nil) =
-          storage.save_recording_immediately(directory, purge, "k")
+        let assert Ok(Nil) = save_recording_immediately(directory, purge, "k")
         let files =
-          simplifile.read_directory(directory)
-          |> result.map(list.map(_, string.slice(_, 0, 21)))
+          read_directory(directory)
+          |> result.map(list.map(_, slice(_, 0, 21)))
 
         // Assert
         files
@@ -397,23 +350,17 @@ pub fn tests() -> TestSuite {
       }),
       it("returns an error when the directory cannot be made", fn() {
         // Arrange
-        let blocker = temp_directory.path("storage_save_blocker")
-        let assert Ok(Nil) =
-          simplifile.create_directory_all(temp_directory.root)
-        let assert Ok(Nil) = simplifile.write(blocker, "a file")
+        let blocker = path("storage_save_blocker")
+        let assert Ok(Nil) = create_directory_all(root)
+        let assert Ok(Nil) = write(blocker, "a file")
         let directory = blocker <> "/inside"
 
         // Act
         let saved =
-          storage.save_recordings(
+          save_recordings(
             directory,
-            [recorded.text_recording()],
-            matching.request_key(
-              method: True,
-              url: True,
-              headers: False,
-              body: False,
-            ),
+            [text_recording()],
+            request_key(method: True, url: True, headers: False, body: False),
           )
 
         // Assert
@@ -428,22 +375,18 @@ pub fn tests() -> TestSuite {
     group("method part of the file name", [
       it("uses POST as the method part of the name", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_method_post")
+        let directory = path("storage_method_post")
         let entry =
-          recording.Recording(
-            ..recorded.text_recording(),
-            request: recording.RecordedRequest(
-              ..recorded.text_request(),
-              method: http.Post,
-            ),
+          Recording(
+            ..text_recording(),
+            request: RecordedRequest(..text_request(), method: Post),
           )
 
         // Act
-        let assert Ok(Nil) =
-          storage.save_recording_immediately(directory, entry, "k")
+        let assert Ok(Nil) = save_recording_immediately(directory, entry, "k")
         let value =
-          simplifile.read_directory(directory)
-          |> result.map(list.map(_, string.slice(_, 0, 20)))
+          read_directory(directory)
+          |> result.map(list.map(_, slice(_, 0, 20)))
 
         // Assert
         value
@@ -453,22 +396,18 @@ pub fn tests() -> TestSuite {
       }),
       it("uses PUT as the method part of the name", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_method_put")
+        let directory = path("storage_method_put")
         let entry =
-          recording.Recording(
-            ..recorded.text_recording(),
-            request: recording.RecordedRequest(
-              ..recorded.text_request(),
-              method: http.Put,
-            ),
+          Recording(
+            ..text_recording(),
+            request: RecordedRequest(..text_request(), method: Put),
           )
 
         // Act
-        let assert Ok(Nil) =
-          storage.save_recording_immediately(directory, entry, "k")
+        let assert Ok(Nil) = save_recording_immediately(directory, entry, "k")
         let value =
-          simplifile.read_directory(directory)
-          |> result.map(list.map(_, string.slice(_, 0, 19)))
+          read_directory(directory)
+          |> result.map(list.map(_, slice(_, 0, 19)))
 
         // Assert
         value
@@ -478,22 +417,18 @@ pub fn tests() -> TestSuite {
       }),
       it("uses DELETE as the method part of the name", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_method_delete")
+        let directory = path("storage_method_delete")
         let entry =
-          recording.Recording(
-            ..recorded.text_recording(),
-            request: recording.RecordedRequest(
-              ..recorded.text_request(),
-              method: http.Delete,
-            ),
+          Recording(
+            ..text_recording(),
+            request: RecordedRequest(..text_request(), method: Delete),
           )
 
         // Act
-        let assert Ok(Nil) =
-          storage.save_recording_immediately(directory, entry, "k")
+        let assert Ok(Nil) = save_recording_immediately(directory, entry, "k")
         let value =
-          simplifile.read_directory(directory)
-          |> result.map(list.map(_, string.slice(_, 0, 22)))
+          read_directory(directory)
+          |> result.map(list.map(_, slice(_, 0, 22)))
 
         // Assert
         value
@@ -503,22 +438,18 @@ pub fn tests() -> TestSuite {
       }),
       it("uses PATCH as the method part of the name", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_method_patch")
+        let directory = path("storage_method_patch")
         let entry =
-          recording.Recording(
-            ..recorded.text_recording(),
-            request: recording.RecordedRequest(
-              ..recorded.text_request(),
-              method: http.Patch,
-            ),
+          Recording(
+            ..text_recording(),
+            request: RecordedRequest(..text_request(), method: Patch),
           )
 
         // Act
-        let assert Ok(Nil) =
-          storage.save_recording_immediately(directory, entry, "k")
+        let assert Ok(Nil) = save_recording_immediately(directory, entry, "k")
         let value =
-          simplifile.read_directory(directory)
-          |> result.map(list.map(_, string.slice(_, 0, 21)))
+          read_directory(directory)
+          |> result.map(list.map(_, slice(_, 0, 21)))
 
         // Assert
         value
@@ -528,22 +459,18 @@ pub fn tests() -> TestSuite {
       }),
       it("uses HEAD as the method part of the name", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_method_head")
+        let directory = path("storage_method_head")
         let entry =
-          recording.Recording(
-            ..recorded.text_recording(),
-            request: recording.RecordedRequest(
-              ..recorded.text_request(),
-              method: http.Head,
-            ),
+          Recording(
+            ..text_recording(),
+            request: RecordedRequest(..text_request(), method: Head),
           )
 
         // Act
-        let assert Ok(Nil) =
-          storage.save_recording_immediately(directory, entry, "k")
+        let assert Ok(Nil) = save_recording_immediately(directory, entry, "k")
         let value =
-          simplifile.read_directory(directory)
-          |> result.map(list.map(_, string.slice(_, 0, 20)))
+          read_directory(directory)
+          |> result.map(list.map(_, slice(_, 0, 20)))
 
         // Assert
         value
@@ -553,22 +480,18 @@ pub fn tests() -> TestSuite {
       }),
       it("uses OPTIONS as the method part of the name", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_method_options")
+        let directory = path("storage_method_options")
         let entry =
-          recording.Recording(
-            ..recorded.text_recording(),
-            request: recording.RecordedRequest(
-              ..recorded.text_request(),
-              method: http.Options,
-            ),
+          Recording(
+            ..text_recording(),
+            request: RecordedRequest(..text_request(), method: Options),
           )
 
         // Act
-        let assert Ok(Nil) =
-          storage.save_recording_immediately(directory, entry, "k")
+        let assert Ok(Nil) = save_recording_immediately(directory, entry, "k")
         let value =
-          simplifile.read_directory(directory)
-          |> result.map(list.map(_, string.slice(_, 0, 23)))
+          read_directory(directory)
+          |> result.map(list.map(_, slice(_, 0, 23)))
 
         // Assert
         value
@@ -578,22 +501,18 @@ pub fn tests() -> TestSuite {
       }),
       it("uses TRACE as the method part of the name", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_method_trace")
+        let directory = path("storage_method_trace")
         let entry =
-          recording.Recording(
-            ..recorded.text_recording(),
-            request: recording.RecordedRequest(
-              ..recorded.text_request(),
-              method: http.Trace,
-            ),
+          Recording(
+            ..text_recording(),
+            request: RecordedRequest(..text_request(), method: Trace),
           )
 
         // Act
-        let assert Ok(Nil) =
-          storage.save_recording_immediately(directory, entry, "k")
+        let assert Ok(Nil) = save_recording_immediately(directory, entry, "k")
         let value =
-          simplifile.read_directory(directory)
-          |> result.map(list.map(_, string.slice(_, 0, 21)))
+          read_directory(directory)
+          |> result.map(list.map(_, slice(_, 0, 21)))
 
         // Assert
         value
@@ -603,22 +522,18 @@ pub fn tests() -> TestSuite {
       }),
       it("uses CONNECT as the method part of the name", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_method_connect")
+        let directory = path("storage_method_connect")
         let entry =
-          recording.Recording(
-            ..recorded.text_recording(),
-            request: recording.RecordedRequest(
-              ..recorded.text_request(),
-              method: http.Connect,
-            ),
+          Recording(
+            ..text_recording(),
+            request: RecordedRequest(..text_request(), method: Connect),
           )
 
         // Act
-        let assert Ok(Nil) =
-          storage.save_recording_immediately(directory, entry, "k")
+        let assert Ok(Nil) = save_recording_immediately(directory, entry, "k")
         let value =
-          simplifile.read_directory(directory)
-          |> result.map(list.map(_, string.slice(_, 0, 23)))
+          read_directory(directory)
+          |> result.map(list.map(_, slice(_, 0, 23)))
 
         // Assert
         value
@@ -630,56 +545,43 @@ pub fn tests() -> TestSuite {
     group("save_recording_immediately", [
       it("adds a recording next to the saved ones", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_immediate")
-        let second = recorded.recording_at("/stream", None, "Stream response")
+        let directory = path("storage_immediate")
+        let second = recording_at("/stream", None, "Stream response")
         let assert Ok(Nil) =
-          storage.save_recordings(
+          save_recordings(
             directory,
-            [recorded.text_recording()],
-            matching.request_key(
-              method: True,
-              url: True,
-              headers: False,
-              body: False,
-            ),
+            [text_recording()],
+            request_key(method: True, url: True, headers: False, body: False),
           )
 
         // Act
         let assert Ok(Nil) =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             directory,
             second,
             "GEThttp://localhost:9876/stream",
           )
         let loaded =
-          storage.load_recordings(directory)
+          load_recordings(directory)
           |> result.map(
-            list.sort(_, fn(a, b) {
-              string.compare(a.request.path, b.request.path)
-            }),
+            sort(_, fn(a, b) { compare(a.request.path, b.request.path) }),
           )
 
         // Assert
         loaded
         |> should
-        |> be_equal(Ok([second, recorded.text_recording()]))
+        |> be_equal(Ok([second, text_recording()]))
         |> or_fail_with("Both recordings should load")
       }),
       it("returns an error when the directory cannot be made", fn() {
         // Arrange
-        let blocker = temp_directory.path("storage_immediate_blocker")
-        let assert Ok(Nil) =
-          simplifile.create_directory_all(temp_directory.root)
-        let assert Ok(Nil) = simplifile.write(blocker, "a file")
+        let blocker = path("storage_immediate_blocker")
+        let assert Ok(Nil) = create_directory_all(root)
+        let assert Ok(Nil) = write(blocker, "a file")
         let directory = blocker <> "/inside"
 
         // Act
-        let saved =
-          storage.save_recording_immediately(
-            directory,
-            recorded.text_recording(),
-            "k",
-          )
+        let saved = save_recording_immediately(directory, text_recording(), "k")
 
         // Assert
         saved
@@ -691,15 +593,15 @@ pub fn tests() -> TestSuite {
       }),
       it("returns an error when the directory cannot be written", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_immediate_read_only")
-        let assert Ok(Nil) = simplifile.create_directory_all(directory)
-        let assert Ok(Nil) = simplifile.set_permissions_octal(directory, 0o555)
+        let directory = path("storage_immediate_read_only")
+        let assert Ok(Nil) = create_directory_all(directory)
+        let assert Ok(Nil) = set_permissions_octal(directory, 0o555)
 
         // Act
         let saved =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             directory,
-            recorded.text_recording(),
+            text_recording(),
             "GEThttp://localhost:9876/text",
           )
 
@@ -715,16 +617,16 @@ pub fn tests() -> TestSuite {
       }),
       it("returns an error when the target name is a folder", fn() {
         // Arrange
-        let directory = temp_directory.path("storage_immediate_rename")
+        let directory = path("storage_immediate_rename")
         let target = directory <> "/GET_localhost__text_7646ad0d38469745.json"
-        let assert Ok(Nil) = simplifile.create_directory_all(target)
-        let assert Ok(Nil) = simplifile.write(target <> "/keep", "x")
+        let assert Ok(Nil) = create_directory_all(target)
+        let assert Ok(Nil) = write(target <> "/keep", "x")
 
         // Act
         let saved =
-          storage.save_recording_immediately(
+          save_recording_immediately(
             directory,
-            recorded.text_recording(),
+            text_recording(),
             "GEThttp://localhost:9876/text",
           )
 
