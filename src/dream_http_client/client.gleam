@@ -105,9 +105,9 @@
 
 import dream_errors.{type Error, Invalid, Timeout, Unavailable, map_cause}
 import dream_http_client/internal.{
-  type ConnectionSettings, ConnectionSettings, atomize_method, build_url,
-  handle_next_chunk, load_next_event, load_start_headers, print_warning,
-  start_gun_stream,
+  type ConnectionSettings, type StreamOwner, ConnectionSettings, LastChunk,
+  atomize_method, build_url, handle_next_chunk, load_next_event,
+  load_start_headers, print_warning, start_gun_stream,
 }
 import dream_http_client/recorder.{type RecorderError, format_recorder_error}
 import dream_http_client/recording.{
@@ -612,6 +612,8 @@ pub opaque type ClientRequest {
     query: Option(String),
     headers: List(Header),
     body: BitArray,
+    pull_on_demand: Bool,
+    pull_idle_timeout: Option(Int),
     timeout: Option(Int),
     connect_timeout: Option(Int),
     auto_redirect: Option(Bool),
@@ -897,6 +899,8 @@ type PullRequest {
     connect_timeout_ms: Int,
     auto_redirect: Bool,
     connection_settings: ConnectionSettings,
+    pull_on_demand: Bool,
+    pull_idle_timeout: Option(Int),
   )
 }
 
@@ -905,6 +909,8 @@ type PullRequest {
 // - `YielderNotStarted`: no request went out yet. The first step sends it.
 // - `YielderStreaming`: `owner` is the stream owner process of a running
 //   stream.
+// - `YielderComplete`: the last body chunk already ended the response.
+//   The next step finishes any recording without another network read.
 // - `YielderFailed`: the yielder yielded an `Error`. The stream owner gave
 //   the lease back and stopped, so the next step is `Done`, and no request
 //   goes out again.
@@ -915,12 +921,12 @@ type PullRequest {
 //   did not come yet, and `previous_due` is the time in milliseconds when
 //   the previous chunk was due.
 //
-// A stream that ends normally needs no state: its step is `Done`.
 // `recording` is the stream that a recorder in record mode saves when the
 // stream ends. A stream that fails is not saved.
 type YielderState {
   YielderNotStarted(request: PullRequest, recording: Option(StreamRecording))
-  YielderStreaming(owner: Pid, recording: Option(StreamRecording))
+  YielderStreaming(owner: StreamOwner, recording: Option(StreamRecording))
+  YielderComplete(recording: Option(StreamRecording))
   YielderFailed
   YielderPlaybackNotStarted(playback: Playback, timeout_ms: Int)
   YielderPlayback(
@@ -1305,6 +1311,8 @@ pub fn new() -> ClientRequest {
     query: None,
     headers: [],
     body: <<>>,
+    pull_on_demand: False,
+    pull_idle_timeout: None,
     timeout: None,
     connect_timeout: None,
     auto_redirect: None,
@@ -1704,6 +1712,65 @@ pub fn timeout(
   timeout_ms: Int,
 ) -> ClientRequest {
   ClientRequest(..client_request, timeout: option.Some(timeout_ms))
+}
+
+/// Ask for one body chunk per call to the live yielder.
+///
+/// The first pull starts the request. Each subsequent pull allows Gun to
+/// deliver another chunk. The default allows 16 chunks of read-ahead.
+/// HTTP/2 frames and bytes already in transit may still be buffered.
+/// A one-at-a-time HTTP/1.1 response with data retires its connection.
+/// Callbacks, inbox streams and playback keep their usual behavior.
+///
+/// ### Read on demand <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_pull.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_http_client/client.{type ClientRequest, set_pull_on_demand}
+///
+/// pub fn set_download_policy(request: ClientRequest) -> ClientRequest {
+///   request |> set_pull_on_demand
+/// }
+/// ```
+pub fn set_pull_on_demand(client_request: ClientRequest) -> ClientRequest {
+  ClientRequest(..client_request, pull_on_demand: True)
+}
+
+/// Cancel an unfinished live yielder when the reader pauses too long.
+///
+/// There is no idle deadline by default. This timer runs between delivering
+/// a nonfinal chunk and the next pull. The request timeout still governs
+/// waiting for the server. After cancellation the next pull yields
+/// `Error(TransportFailure(TimedOut(milliseconds)))` once, then the stream ends.
+///
+/// Use 1 through 4,294,967,295 milliseconds. Values outside this range
+/// return `Invalid` with the supplied value before the request is sent.
+///
+/// ### Set the allowed pause between reads <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_pull_idle.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_errors.{type Error}
+/// import dream_http_client/client.{type ClientRequest, set_pull_idle_timeout}
+///
+/// pub fn set_reader_pause(
+///   request: ClientRequest,
+///   milliseconds: Int,
+/// ) -> Result(ClientRequest, Error(Int)) {
+///   request |> set_pull_idle_timeout(milliseconds)
+/// }
+/// ```
+pub fn set_pull_idle_timeout(
+  client_request: ClientRequest,
+  milliseconds: Int,
+) -> Result(ClientRequest, Error(Int)) {
+  case is_valid_pull_idle_timeout(milliseconds) {
+    True ->
+      Ok(ClientRequest(..client_request, pull_idle_timeout: Some(milliseconds)))
+    False ->
+      Error(Invalid(
+        "pull idle timeout must be 1 to 4294967295 ms",
+        milliseconds,
+      ))
+  }
 }
 
 /// Set TCP connection timeout in milliseconds
@@ -3152,10 +3219,10 @@ pub fn set_start_handler(
 /// Sets a function to be called for each data chunk received from the stream.
 /// This is where you process the actual response data.
 ///
-/// The client reads the next chunk from the server only after the callback
-/// returns (at most 16 chunks wait in memory). A slow callback slows the
-/// server down and does not fill memory. The request timeout measures the
-/// server, not the callback.
+/// The client allows 16 chunks initially and asks for another each time
+/// the callback returns. Gun can still buffer data in flight. The request
+/// timeout measures the wait for the server. Pull settings have no effect
+/// on callbacks.
 ///
 /// ## Parameters
 ///
@@ -3816,8 +3883,8 @@ pub fn send(client_request: ClientRequest) -> Result(HttpResponse, SendError) {
 
 /// Stream HTTP response chunks using a yielder
 ///
-/// Sends an HTTP request and returns a yielder that produces chunks of the
-/// response body as they arrive from the server. This allows you to process
+/// The first pull sends the request. Each step yields a chunk of the body
+/// or a failure. A 204 response ends immediately. This lets you process
 /// large responses incrementally without loading the entire response into memory.
 ///
 /// **Use this for simple sequential streaming:**
@@ -3850,10 +3917,11 @@ pub fn send(client_request: ClientRequest) -> Result(HttpResponse, SendError) {
 ///
 /// ## Flow Control
 ///
-/// The client reads the response from the server only as fast as you take
-/// chunks from the yielder. At most 16 chunks wait in memory. The rest of the
-/// response waits in the network, so a slow reader of a large response does
-/// not fill memory.
+/// By default Gun gets permission to deliver 16 chunks, then one more
+/// for each chunk you take. Use `set_pull_on_demand` to grant one per pull.
+/// Gun and the operating system can still buffer data in flight.
+/// `set_pull_idle_timeout` lets you free an unfinished live stream if you
+/// stop reading. By default the reader can pause indefinitely.
 ///
 /// ## Error Semantics
 ///
@@ -4752,6 +4820,11 @@ fn stream_yielder_with_recorder(
   create_playback_yielder(client_request, recorder_instance, recorded_request)
 }
 
+// The positive part of the Erlang receive timeout range.
+fn is_valid_pull_idle_timeout(milliseconds: Int) -> Bool {
+  milliseconds >= 1 && milliseconds <= 4_294_967_295
+}
+
 fn create_stream_yielder_from_client_request(
   client_request: ClientRequest,
 ) -> Yielder(Result(BytesTree, StreamFailure)) {
@@ -4762,6 +4835,8 @@ fn create_stream_yielder_from_client_request(
       connect_timeout_ms: get_connection_deadline(client_request),
       auto_redirect: get_redirect_policy(client_request),
       connection_settings: resolve_connection_settings(client_request),
+      pull_on_demand: client_request.pull_on_demand,
+      pull_idle_timeout: client_request.pull_idle_timeout,
     )
   let stream_recording =
     then(client_request.recorder, start_stream_recording(_, client_request))
@@ -4779,6 +4854,7 @@ fn next_yielder_step(
       start_yielder_stream(pull_request, stream_recording)
     YielderStreaming(owner: owner, recording: stream_recording) ->
       yield_next_event(owner, stream_recording)
+    YielderComplete(recording) -> finish_yielder(recording)
     YielderFailed -> yielder.Done
     YielderPlaybackNotStarted(playback: playback, timeout_ms: timeout_ms) ->
       start_yielder_playback(playback, timeout_ms)
@@ -4851,6 +4927,7 @@ fn start_yielder_stream(
       pull_request.connect_timeout_ms,
       pull_request.auto_redirect,
       pull_request.connection_settings,
+      #(pull_request.pull_on_demand, pull_request.pull_idle_timeout),
     )
   case stream_recording {
     None -> yield_next_event(owner, None)
@@ -4862,7 +4939,7 @@ fn start_yielder_stream(
 // it gets them before the first event. A stream that did not start gives
 // its failure here.
 fn yield_first_recorded_event(
-  owner: Pid,
+  owner: StreamOwner,
   stream_recording: StreamRecording,
 ) -> Step(Result(BytesTree, StreamFailure), YielderState) {
   case load_start_headers(owner) {
@@ -4878,7 +4955,7 @@ fn yield_first_recorded_event(
 }
 
 fn yield_next_event(
-  owner: Pid,
+  owner: StreamOwner,
   stream_recording: Option(StreamRecording),
 ) -> Step(Result(BytesTree, StreamFailure), YielderState) {
   case load_next_event(owner) {
@@ -4889,6 +4966,11 @@ fn yield_next_event(
           owner: owner,
           recording: add_stream_chunk(stream_recording, data),
         ),
+      )
+    LastChunk(data) ->
+      Next(
+        Ok(from_bit_array(data)),
+        YielderComplete(add_stream_chunk(stream_recording, data)),
       )
     // The saved headers of a yielder stream are the response headers. The
     // stream ends when its recording is on disk; a failed write is the

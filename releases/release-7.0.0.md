@@ -14,6 +14,14 @@ This major release also changes stream startup, recorder errors and the names of
 
 ## What's New
 
+### Control how a live yielder reads
+
+For a reader that processes one chunk at a time, pipe the request through `client.set_pull_on_demand`. This asks Gun for one chunk on each pull. HTTP/2 and the operating system can still buffer data. HTTP/1.1 connections that delivered data in this mode are retired after the response.
+
+To release an unfinished download when its reader stops asking for data, use `client.set_pull_idle_timeout(request, ms)`. Handle the configuration result before starting the yielder. A reader that returns after expiry receives `TransportFailure(TimedOut(ms))` once. The server read timeout is independent.
+
+Both settings are optional. Existing callers keep 16 chunks of initial read-ahead and no reader deadline. See the [streaming guide](../docs/guides/streaming.md#how-fast-the-client-reads).
+
 ### `client.transport_error_to_error`
 
 `client.transport_error_to_error(error)` gives a `dream_errors.Error(TransportError)`:
@@ -38,11 +46,13 @@ pub fn log_line(error: TransportError) -> String {
 
 ## Bug Fixes
 
+- The last chunk of a completed response releases the connection even when the reader stops before the final `Done` step.
+
 - HTTP/1.1 connections now get the configured `set_closing_timeout`. Before, the pool passed it only to the HTTP/2 options of gun, so an HTTP/1.1 connection closed 15 seconds after a server answered `Connection: close`, even while a long stream was still running.
 
 ## Testing
 
-The full suite passed 805 tests with 1,357 of 1,357 executable source lines covered on Gleam 1.19.2 and OTP 29. It exercises local HTTP, TLS, streaming, playback and the new error conversions. The documentation check verified 205 Gleam blocks.
+The full suite passed 822 tests with 1,389 of 1,389 executable source lines covered on Gleam 1.19.2 and OTP 29. It exercises local HTTP, TLS, streaming, playback and the new error conversions. The pull tests verify demand on both HTTP versions, idle cancellation, connection reuse and empty 204 responses. The documentation check verified 209 Gleam blocks.
 
 ## Upgrading
 

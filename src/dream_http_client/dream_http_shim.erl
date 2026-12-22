@@ -10,51 +10,39 @@
 %%   `{http_failure, {http_response, Status, [{header, Name, Value}], Body}}`,
 %%   where Body is the exact bytes of the response body;
 %% - a pull stream event is an `internal.StreamEvent`:
-%%   `{chunk, Data}`, `{done, Trailers}` or `{failed, StreamFailure}`;
+%%   `{chunk, Data}`, `{last_chunk, Data}`, `{done, Trailers}` or `{failed, StreamFailure}`;
 %% - a translator message is a `client.TranslatorMessage`:
 %%   `{translator_start, Status, Headers}`, `{translator_chunk, Data}`,
 %%   `{translator_end, Trailers}` or `{translator_error, StreamFailure}`.
 
 -export([stream_owner_init/2, translator_init/2]).
--export([request_sync/8, request_stream/8, fetch_next/1, fetch_start_headers/1,
+-export([request_sync/8, request_stream/9, fetch_next/1, fetch_start_headers/1,
          request_stream_messages/8, grant_next/1, configure_transport/1,
          apply_log_level/1]).
 
 -define(MAX_REDIRECTS, 5).
 
-%% The number of data messages of a stream that gun reads ahead of the
-%% caller. See request/9.
+%% The initial flow granted by default. See request/9.
 -define(STREAM_WINDOW, 16).
 
-%% The state of the process that owns a pull-based stream.
-%% `events` holds the stream events that no caller has fetched yet, and
-%% `waiter` is the caller that waits for the next event. `requester` is the
-%% process that started the stream: the owner stops when it stops.
-%% `lease` is the lease on the connection (see dream_http_conn_manager).
-%% `received` is the number of data messages that gun sent for the stream.
+%% The requester owns the lifetime of a pull stream. A waiter is a caller
+%% blocked on the server. Between pulls the owner leaves network messages
+%% in the mailbox, so a buffered frame cannot restart the idle timer.
 -record(owner, {requester, conn, ref, lease, status, headers, zlib, timeout,
-                received = 0, events = [], waiter = none}).
+                flow, idle, body, received = 0, waiter = none}).
 
 %% ============================================================================
 %% Requests and redirects
 %% ============================================================================
 
-%% `flow` is gun's flow control for the response body. `infinity`: gun reads
-%% the body as fast as the server sends it. A number: gun reads that many
-%% data messages, then stops reading from the server until
-%% gun:update_flow/3 allows more. A stream uses ?STREAM_WINDOW and allows
-%% one more message for each chunk the caller takes. So at most that many
-%% messages wait in memory, and the rest of the response waits in the
-%% network until the caller takes the next chunk.
+%% A stream normally starts with ?STREAM_WINDOW and replaces each chunk
+%% as it is consumed. On demand the first pull grants one, and only the
+%% next pull grants another. HTTP/2 can still deliver frames in flight.
 %%
-%% On HTTP/1.1, gun stops reading the socket when the flow is 0, and does
-%% not start again when the stream ends at that moment: the connection
-%% cannot carry another request. The flow can only reach 0 when gun sent
-%% ?STREAM_WINDOW data messages or more, and nobody outside gun can know
-%% if it did (an update_flow can arrive after the end of the stream). So a
-%% stream that got that many data messages gives its lease back with
-%% release_paused/1, and the pool does not use that HTTP/1.1 connection
-%% again. A shorter stream leaves the connection for the next request.
+%% A final data message can leave gun's HTTP/1.1 socket paused when it
+%% spends the last unit of flow. A late update cannot restart a completed
+%% stream. Retire those connections via release_paused/1. HTTP/2 can reuse
+%% the connection because the flow belongs to an individual stream.
 request(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedirect, Settings, Flow) ->
     #{method => Method, url => Url, headers => maybe_add_accept_encoding(Headers),
       body => Body, timeout => TimeoutMs, connect_timeout => ConnectTimeoutMs,
@@ -74,7 +62,7 @@ open_response(Request, Redirects) ->
         {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders} = Response ->
             case AutoRedirect andalso redirect_location(Status, RespHeaders) of
                 {ok, Location} ->
-                    _ = finish_body(Lease, await_body(ConnPid, StreamRef, IsFin, TimeoutMs, Flow)),
+                    _ = finish_body(Lease, IsFin, Flow, await_body(ConnPid, StreamRef, IsFin, TimeoutMs, Flow)),
                     Next = Request#{url := uri_string:resolve(Location, Url),
                                     method := redirect_method(Status, Method),
                                     body := redirect_body(Status, Body)},
@@ -157,6 +145,14 @@ await_flow_body(ConnPid, StreamRef, TimeoutMs, Acc) ->
             {error, Reason}
     end.
 
+%% A redirect or an HTTP error consumes its body before the caller sees
+%% the next response or the failure. The same pause risk applies here.
+finish_body(Lease, nofin, 1, Result = {ok, _Body}) ->
+    dream_http_conn_manager:release_paused(Lease),
+    Result;
+finish_body(Lease, _IsFin, _Flow, Result) ->
+    finish_body(Lease, Result).
+
 %% Gives the lease back after a body read: released when the body is
 %% complete, abandoned when the read failed. Returns the read result.
 finish_body(Lease, Result = {ok, _Body}) ->
@@ -168,11 +164,11 @@ finish_body(Lease, Result) ->
 
 %% Gives the lease back after the last event of a stream. Received is the
 %% number of data messages gun sent for the stream. See request/9.
-finish_stream(Lease, {done, _Trailers}, Received) when Received >= ?STREAM_WINDOW ->
+finish_stream(Lease, {done, _Trailers}, Received, Flow) when Received >= Flow ->
     dream_http_conn_manager:release_paused(Lease);
-finish_stream(Lease, {done, _Trailers}, _Received) ->
+finish_stream(Lease, {done, _Trailers}, _Received, _Flow) ->
     dream_http_conn_manager:release(Lease);
-finish_stream(Lease, {failed, _Failure}, _Received) ->
+finish_stream(Lease, {failed, _Failure}, _Received, _Flow) ->
     dream_http_conn_manager:abandon(Lease).
 
 redirect_location(Status, Headers)
@@ -222,7 +218,7 @@ open_streaming_response(Request = #{timeout := TimeoutMs, flow := Flow}) ->
                 when Status >= 200, Status < 300 ->
             Response;
         {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders} ->
-            Body = case finish_body(Lease, await_body(ConnPid, StreamRef, IsFin, TimeoutMs, Flow)) of
+            Body = case finish_body(Lease, IsFin, Flow, await_body(ConnPid, StreamRef, IsFin, TimeoutMs, Flow)) of
                 {ok, FullBody} -> FullBody;
                 {error, _Reason} -> <<>>
             end,
@@ -252,66 +248,102 @@ stream_events({gun_error, _ConnPid, Reason}, ZlibCtx) ->
 %% Pull-based streaming
 %% ============================================================================
 
-request_stream(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedirect, Settings) ->
+request_stream(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedirect, Settings,
+               {OnDemand, IdleTimeout}) ->
+    Flow = case OnDemand of true -> 1; false -> ?STREAM_WINDOW end,
     Request = request(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedirect, Settings,
-                      ?STREAM_WINDOW),
-    Requester = self(),
-    spawn(?MODULE, stream_owner_init, [Request, Requester]).
+                      Flow),
+    Idle = idle_state(IdleTimeout),
+    Owner = spawn(?MODULE, stream_owner_init, [Request#{idle => Idle}, self()]),
+    {Owner, Idle}.
 
-stream_owner_init(Request = #{timeout := TimeoutMs}, Requester) ->
+%% A reader can come back after the owner exited. Keep only an expiry
+%% flag with that yielder, without keeping a process, timer or message
+%% alive. An unrelated owner crash must still report ProcessDown.
+idle_state(none) -> none;
+idle_state({some, Milliseconds}) -> {Milliseconds, atomics:new(1, [])}.
+
+stream_owner_init(Request = #{timeout := TimeoutMs, flow := Flow, idle := Idle}, Requester) ->
     erlang:monitor(process, Requester),
     case open_streaming_response(Request) of
         {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders} ->
             watch_connection(ConnPid),
-            Owner = #owner{requester = Requester, conn = ConnPid, ref = StreamRef,
-                           lease = Lease, status = Status, headers = RespHeaders, zlib = stream_zlib(RespHeaders),
-                           timeout = TimeoutMs},
-            stream_owner_loop(Owner#owner{events = [{done, []} || IsFin =:= fin]});
+            stream_owner_loop(#owner{requester = Requester, conn = ConnPid, ref = StreamRef,
+                                     lease = Lease, status = Status, headers = RespHeaders,
+                                     zlib = stream_zlib(RespHeaders), timeout = TimeoutMs,
+                                     flow = Flow, idle = Idle, body = IsFin});
         {error, Failure} ->
             exit({stream_start_failed, Failure})
     end.
 
-%% Gives each fetched event to its caller. gun reads at most ?STREAM_WINDOW
-%% data messages of the stream ahead (flow control), and one more for each
-%% chunk a caller takes, so the owner never holds more than that. The last
-%% event of a stream is `done` or `failed`. The owner gives the lease back,
-%% then gives the last event to its caller and stops. So the lease is back
-%% before the caller sees the end of the stream. When the owner stops
-%% before that, the connection manager sees the lease abandoned.
-stream_owner_loop(Owner = #owner{waiter = Waiter, events = [{chunk, _Data} = Event | Events]})
-        when Waiter =/= none ->
-    Waiter ! {stream_event, self(), Event},
-    gun:update_flow(Owner#owner.conn, Owner#owner.ref, 1),
-    stream_owner_loop(Owner#owner{waiter = none, events = Events});
-stream_owner_loop(Owner = #owner{waiter = Waiter, events = [LastEvent | _Events]}) when Waiter =/= none ->
-    finish_stream(Owner#owner.lease, LastEvent, Owner#owner.received),
-    Waiter ! {stream_event, self(), LastEvent};
 stream_owner_loop(Owner = #owner{requester = Requester, conn = ConnPid, ref = StreamRef,
-                                 waiter = Waiter, timeout = TimeoutMs}) ->
+                                 waiter = Waiter}) ->
     receive
         {'DOWN', _MonitorRef, process, Requester, _Reason} ->
-            %% Nobody reads the stream any more. The server can stop it.
-            gun:cancel(ConnPid, StreamRef);
-        {'DOWN', _MonitorRef, process, ConnPid, Reason} ->
-            stream_owner_loop(add_events(Owner, connection_down(ConnPid, Reason)));
-        {fetch_next, From} ->
-            stream_owner_loop(Owner#owner{waiter = From});
+            cancel_pull(Owner);
         {fetch_start_headers, From} ->
             From ! {stream_start_headers, self(), {Owner#owner.status, Owner#owner.headers}},
             stream_owner_loop(Owner);
-        Message = {gun_data, ConnPid, StreamRef, _IsFin, _Data} ->
-            stream_owner_loop(add_events(Owner#owner{received = Owner#owner.received + 1}, Message));
-        Message = {Tag, ConnPid, StreamRef, _Value} when Tag =:= gun_trailers; Tag =:= gun_error ->
-            stream_owner_loop(add_events(Owner, Message));
-        Message = {gun_error, ConnPid, _Reason} ->
-            stream_owner_loop(add_events(Owner, Message))
-    after wait_timeout(Waiter, TimeoutMs) ->
-        %% A timeout ends the stream, as in the translator.
-        close_zlib(Owner#owner.zlib),
-        gun:cancel(ConnPid, StreamRef),
-        stream_owner_loop(Owner#owner{zlib = undefined,
-                                      events = [{failed, {transport_failure, {timed_out, TimeoutMs}}}]})
+        {fetch_next, From} when Waiter =:= none ->
+            start_pull(Owner#owner{waiter = From});
+        {'DOWN', _MonitorRef, process, ConnPid, Reason} when Waiter =/= none ->
+            deliver_pull(Owner, connection_down(ConnPid, Reason));
+        Message = {gun_data, ConnPid, StreamRef, _IsFin, _Data} when Waiter =/= none ->
+            deliver_pull(Owner#owner{received = Owner#owner.received + 1}, Message);
+        Message = {Tag, ConnPid, StreamRef, _Value}
+                when Waiter =/= none, (Tag =:= gun_trailers orelse Tag =:= gun_error) ->
+            deliver_pull(Owner, Message);
+        Message = {gun_error, ConnPid, _Reason} when Waiter =/= none ->
+            deliver_pull(Owner, Message)
+    after pull_timeout(Owner) ->
+        expire_pull(Owner)
     end.
+
+start_pull(Owner = #owner{body = fin}) ->
+    close_zlib(Owner#owner.zlib),
+    finish_pull(Owner, {done, []}, {done, []});
+start_pull(Owner = #owner{flow = 1, received = Received}) when Received > 0 ->
+    gun:update_flow(Owner#owner.conn, Owner#owner.ref, 1),
+    stream_owner_loop(Owner);
+start_pull(Owner) ->
+    stream_owner_loop(Owner).
+
+deliver_pull(Owner = #owner{waiter = Waiter, flow = Flow}, Message) ->
+    case stream_events(Message, Owner#owner.zlib) of
+        {[{chunk, _} = Chunk], Zlib} ->
+            case Flow of
+                1 -> ok;
+                _ -> gun:update_flow(Owner#owner.conn, Owner#owner.ref, 1)
+            end,
+            Waiter ! {stream_event, self(), Chunk},
+            stream_owner_loop(Owner#owner{waiter = none, zlib = Zlib});
+        {[{chunk, Data}, Done], _} ->
+            %% No more data to ask for. Finish now, even if the reader
+            %% never advances the yielder to its final Done step.
+            finish_pull(Owner, Done, {last_chunk, Data});
+        {[Terminal], _} ->
+            finish_pull(Owner, Terminal, Terminal)
+    end.
+
+finish_pull(Owner, Terminal, Event) ->
+    finish_stream(Owner#owner.lease, Terminal, Owner#owner.received, Owner#owner.flow),
+    Owner#owner.waiter ! {stream_event, self(), Event}.
+
+pull_timeout(#owner{waiter = From, timeout = Timeout}) when From =/= none -> Timeout;
+pull_timeout(#owner{received = Received, idle = {Time, _}}) when Received > 0 -> Time;
+pull_timeout(_Owner) -> infinity.
+
+expire_pull(Owner = #owner{waiter = none, idle = {_, Expired}}) ->
+    atomics:put(Expired, 1, 1),
+    cancel_pull(Owner);
+expire_pull(Owner = #owner{waiter = From, timeout = Timeout}) ->
+    cancel_pull(Owner),
+    From ! {stream_event, self(), {failed, {transport_failure, {timed_out, Timeout}}}}.
+
+cancel_pull(#owner{conn = ConnPid, ref = StreamRef, zlib = Zlib, lease = Lease}) ->
+    close_zlib(Zlib),
+    gun:cancel(ConnPid, StreamRef),
+    dream_http_conn_manager:abandon(Lease).
 
 %% gun tells a stream about a closed socket (gun_error), but a gun process
 %% that crashes or is killed sends no message of its own. gun leaves
@@ -327,16 +359,11 @@ watch_connection(ConnPid) ->
 connection_down(ConnPid, Reason) ->
     {gun_error, ConnPid, {down, Reason}}.
 
-add_events(Owner = #owner{events = Events, zlib = ZlibCtx}, Message) ->
-    {NewEvents, NewZlibCtx} = stream_events(Message, ZlibCtx),
-    Owner#owner{events = Events ++ NewEvents, zlib = NewZlibCtx}.
-
-%% No waiting caller, or no credit: nothing to time.
-wait_timeout(none, _TimeoutMs) -> infinity;
+%% With no credit the translator is waiting for its caller.
 wait_timeout(Credit, _TimeoutMs) when is_integer(Credit), Credit =< 0 -> infinity;
-wait_timeout(_WaiterOrCredit, TimeoutMs) -> TimeoutMs.
+wait_timeout(_Credit, TimeoutMs) -> TimeoutMs.
 
-fetch_next(Owner) ->
+fetch_next({Owner, Idle}) ->
     MonitorRef = erlang:monitor(process, Owner),
     Owner ! {fetch_next, self()},
     receive
@@ -344,10 +371,17 @@ fetch_next(Owner) ->
             erlang:demonitor(MonitorRef, [flush]),
             Event;
         {'DOWN', MonitorRef, process, Owner, Reason} ->
-            {failed, down_failure(Reason)}
+            {failed, pull_failure(Reason, Idle)}
     end.
 
-fetch_start_headers(Owner) ->
+pull_failure(Reason, none) -> down_failure(Reason);
+pull_failure(Reason, {Time, Expired}) ->
+    case atomics:get(Expired, 1) of
+        1 -> {transport_failure, {timed_out, Time}};
+        0 -> down_failure(Reason)
+    end.
+
+fetch_start_headers({Owner, _Idle}) ->
     MonitorRef = erlang:monitor(process, Owner),
     Owner ! {fetch_start_headers, self()},
     receive
@@ -375,10 +409,9 @@ down_failure(Reason) -> {transport_failure, {process_down, inspect(Reason)}}.
 %% after the last event. When it stops before that, the connection manager
 %% sees the lease abandoned.
 %%
-%% gun reads at most ?STREAM_WINDOW data messages of the stream ahead (flow
-%% control). The stream process calls grant_next/1 after it handled a
-%% chunk, and gun then reads one more. A slow handler slows the server
-%% down, and chunks do not collect in memory. Returns the translator.
+%% The translator initially permits ?STREAM_WINDOW messages. The stream
+%% process calls grant_next/1 after handling each chunk. HTTP/2 frames
+%% already in flight can still arrive. Returns the translator.
 request_stream_messages(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedirect, Settings) ->
     Request = request(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedirect, Settings,
                       ?STREAM_WINDOW),
@@ -399,7 +432,7 @@ translator_init(Request = #{timeout := TimeoutMs}, StreamPid) ->
             StreamPid ! {http, {translator_start, Status, gleam_headers(RespHeaders)}},
             Translator = {ConnPid, StreamRef, Lease, StreamPid, TimeoutMs},
             case IsFin of
-                fin -> finish_stream(Lease, send_events(Translator, [{done, []}]), 0);
+                fin -> finish_stream(Lease, send_events(Translator, [{done, []}]), 0, ?STREAM_WINDOW);
                 nofin -> translator_loop(Translator, stream_zlib(RespHeaders), {?STREAM_WINDOW, 0})
             end;
         {error, Failure} ->
@@ -438,7 +471,7 @@ translate(Translator = {_ConnPid, _StreamRef, Lease, _StreamPid, _TimeoutMs}, Me
     {Events, NewZlibCtx} = stream_events(Message, ZlibCtx),
     case send_events(Translator, Events) of
         {chunk, _Data} -> translator_loop(Translator, NewZlibCtx, Counts);
-        LastEvent -> finish_stream(Lease, LastEvent, Received)
+        LastEvent -> finish_stream(Lease, LastEvent, Received, ?STREAM_WINDOW)
     end.
 
 %% Sends the events to the stream process and returns the last one.
