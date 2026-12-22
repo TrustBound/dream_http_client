@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Align the package with [Rangefinder](COMPATIBILITY.md). The tested minimums rise for `gleam_crypto`, `gleam_erlang`, `gleam_json` and `simplifile`. The package also accepts earlier versions of `gleam_http` and `gun`.
 - `client.set_pull_on_demand` lets a live yielder ask Gun for one chunk per pull. Existing callers keep the initial 16 chunks of read-ahead.
 - `client.set_pull_idle_timeout` releases an unfinished live stream when its reader pauses too long. The default allows indefinite pauses. An invalid duration returns a typed error with the supplied value.
 

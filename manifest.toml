@@ -40,18 +40,18 @@ packages = [
 
 [requirements]
 dream_errors = { version = ">= 2.0.0 and < 3.0.0" }
-dream_http_server = { version = ">= 2.1.0 and < 3.0.0" }
+dream_http_server = { version = ">= 2.0.0 and < 3.0.0" }
 dream_mock_server = { version = ">= 2.0.0 and < 3.0.0" }
-dream_quality = { version = "1.0.0" }
+dream_quality = { version = ">= 1.0.0 and < 2.0.0" }
 dream_snippets = { version = ">= 1.0.0 and < 2.0.0" }
-dream_standards = { version = "1.0.0" }
+dream_standards = { version = ">= 1.0.0 and < 2.0.0" }
 dream_test = { version = ">= 3.0.0 and < 4.0.0" }
-gleam_crypto = { version = ">= 1.3.0 and < 2.0.0" }
-gleam_erlang = { version = ">= 1.1.0 and < 2.0.0" }
-gleam_http = { version = ">= 4.3.0 and < 5.0.0" }
-gleam_json = { version = ">= 3.0.1 and < 4.0.0" }
+gleam_crypto = { version = ">= 1.6.0 and < 2.0.0" }
+gleam_erlang = { version = ">= 1.3.0 and < 2.0.0" }
+gleam_http = { version = ">= 4.1.0 and < 5.0.0" }
+gleam_json = { version = ">= 3.0.2 and < 4.0.0" }
 gleam_otp = { version = ">= 1.2.0 and < 2.0.0" }
 gleam_stdlib = { version = ">= 1.0.0 and < 2.0.0" }
 gleam_yielder = { version = ">= 1.1.0 and < 2.0.0" }
-gun = { version = ">= 2.2.0 and < 3.0.0" }
-simplifile = { version = ">= 2.3.0 and < 3.0.0" }
+gun = { version = ">= 2.0.1 and < 3.0.0" }
+simplifile = { version = ">= 2.7.0 and < 3.0.0" }
