@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Run the release checks on main in a separate verification job. The publishing job checks the tag and commit again and records the checksum returned by Hex.
 - Stream startup returns its handle or request ID directly. Callers receive errors through the stream.
 - Recorder, storage, response body and recording decoder failures preserve typed causes.
 - Builders and stream operations use explicit names. Follow the [migration guide](releases/release-7.0.0.md#migration-guide) to update imports, match keys and error handling.
