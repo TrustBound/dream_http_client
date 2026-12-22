@@ -62,26 +62,34 @@ These packages can have their minimum version lowered based on testing:
 
 ## Recommended gleam.toml
 
-Copy-paste these updated constraints:
+Keep the runtime and development requirements in their respective sections of `gleam.toml`.
+
+### Runtime dependencies <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/gleam.toml#L25-L35"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```toml
 [dependencies]
 dream_errors = ">= 2.0.0 and < 3.0.0"
-gleam_crypto = ">= 1.6.0 and < 2.0.0"
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
 gleam_erlang = ">= 1.3.0 and < 2.0.0"
 gleam_http = ">= 4.1.0 and < 5.0.0"
 gleam_json = ">= 3.0.2 and < 4.0.0"
-gleam_otp = ">= 1.2.0 and < 2.0.0"
-gleam_stdlib = ">= 1.0.0 and < 2.0.0"
 gleam_yielder = ">= 1.1.0 and < 2.0.0"
-gun = ">= 2.0.1 and < 3.0.0"
 simplifile = ">= 2.7.0 and < 3.0.0"
+gleam_otp = ">= 1.2.0 and < 2.0.0"
+gleam_crypto = ">= 1.6.0 and < 2.0.0"
+gun = ">= 2.0.1 and < 3.0.0"
+```
+
+### Development dependencies <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/gleam.toml#L40-L46"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```toml
+[dev-dependencies]
 dream_http_server = ">= 2.0.0 and < 3.0.0"
 dream_mock_server = ">= 2.0.0 and < 3.0.0"
-dream_quality = ">= 1.0.0 and < 2.0.0"
-dream_snippets = ">= 1.0.0 and < 2.0.0"
-dream_standards = ">= 1.0.0 and < 2.0.0"
 dream_test = ">= 3.0.0 and < 4.0.0"
+dream_snippets = ">= 1.0.0 and < 2.0.0"
+dream_quality = ">= 1.0.0 and < 2.0.0"
+dream_standards = ">= 1.0.0 and < 2.0.0"
 ```
 
 ## Bottleneck Analysis
