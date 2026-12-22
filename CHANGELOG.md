@@ -15,10 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `client.set_pull_on_demand` lets a live yielder ask Gun for one chunk per pull. Existing callers keep the initial 16 chunks of read-ahead.
+- `client.set_pull_idle_timeout` releases an unfinished live stream when its reader pauses too long. The default allows indefinite pauses. An invalid duration returns a typed error with the supplied value.
+
 - `client.transport_error_to_error(error)` maps a `TransportError` to `dream_errors.Error(TransportError)`, the error type that the Dream packages share. `TimedOut` gives `Timeout`, `ConnectFailed` gives `Unavailable`, and every other error gives `Failed`. `RemoteClosed` and `ConnectionError` give `Failed`, because the client reached the server for both of them. Each error keeps the `TransportError` as the cause. The message is text for developers and logs.
 - `dream_errors` (`>= 2.0.0 and < 3.0.0`) is a new dependency.
 
 ### Fixed
+
+- A yielder that receives the final bytes releases the connection before returning them, even when the reader never asks for the final `Done` step.
 
 - HTTP/1.1 connections now get the configured `closing_timeout`. Before, the pool passed it only to the HTTP/2 options of gun, so an HTTP/1.1 connection closed 15 seconds after a server answered `Connection: close`, even while a long stream was still running.
 

@@ -19,14 +19,23 @@
 
 -export([listen_tcp/2, listen_tls/4, handle_tls/3, handle_tcp/3]).
 -export([start/1, start_tls/3, stop/1, kill_connections/1, stop_connections/1, flood_sent/1,
-         requests_received/1, suspend_connections/1, lose_connections/1]).
+         requests_received/1, await_cancel/0, suspend_connections/1, lose_connections/1]).
 
 start(Scenario) ->
     Parent = self(),
-    Listener = spawn(?MODULE, listen_tcp, [Parent, Scenario]),
+    Listener = spawn(?MODULE, listen_tcp, [Parent, observe(Scenario, Parent)]),
     receive
         {edge_server_port, Listener, Port} -> {Port, Listener}
     end.
+
+%% Hold the first response open until the reader or its idle timer
+%% cancels it. Report the wire event before the reader asks for more.
+observe(<<"paused_http">>, Parent) -> {paused_http, Parent};
+observe(<<"paused_h2">>, Parent) -> {paused_h2, Parent};
+observe(Scenario, _Parent) -> Scenario.
+
+await_cancel() ->
+    receive {pull_cancelled, Event} -> Event end.
 
 %% Starts a TLS listener for an `h2s_` scenario. It offers only h2 with ALPN,
 %% so the client must negotiate HTTP/2 the way it does with a real server.
@@ -97,6 +106,16 @@ accept_loop(Socket, Scenario, Number) ->
     Handler ! go,
     accept_loop(Socket, Scenario, Number + 1).
 
+serve({paused_http, Parent}, Socket, 1) ->
+    ok = read_request(Socket, <<>>),
+    send(Socket, <<"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\none\r\n">>),
+    {error, closed} = gen_tcp:recv(Socket, 0),
+    Parent ! {pull_cancelled, <<"closed">>};
+serve({paused_http, _Parent}, Socket, 2) ->
+    ok = read_request(Socket, <<>>),
+    send(Socket, <<"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\nnew">>);
+serve({paused_h2, _Parent} = Scenario, Socket, Number) ->
+    serve_h2_streams(Scenario, {gen_tcp, Socket}, Number);
 serve(<<"h2s_", _/binary>> = Scenario, Socket, Number) ->
     serve_h2_streams(Scenario, {gen_tcp, Socket}, Number);
 serve(<<"echo_body">>, Socket, _Number) ->
@@ -269,6 +288,8 @@ respond(<<"set_cookie">>, Socket) ->
                   <<"set-cookie: session=abc123\r\n">>,
                   <<"content-length: 2\r\n\r\n">>,
                   <<"ok">>]);
+respond(<<"no_content">>, Socket) ->
+    send(Socket, <<"HTTP/1.1 204 No Content\r\n\r\n">>);
 respond(<<"empty">>, Socket) ->
     send(Socket, [<<"HTTP/1.1 200 OK\r\n">>,
                   <<"content-length: 0\r\n\r\n">>]);
@@ -386,7 +407,10 @@ initial_settings(<<"h2s_limit_raise">>) -> #{max_concurrent_streams => 1};
 initial_settings(_Scenario) -> #{}.
 
 stream_loop(Scenario, Socket, Number, Buffer) ->
-    case next_headers(Socket, Buffer) of
+    case next_request_event(Socket, Buffer) of
+        {cancel, StreamId, Rest} ->
+            observe_reset(Scenario, Number, StreamId),
+            stream_loop(Scenario, Socket, Number, Rest);
         {ok, StreamId, Rest} ->
             respond_stream(Scenario, Socket, Number, StreamId),
             stream_loop(Scenario, Socket, Number, Rest);
@@ -394,23 +418,35 @@ stream_loop(Scenario, Socket, Number, Buffer) ->
             exit(normal)
     end.
 
-%% Reads frames until the client sends the HEADERS frame of a request.
-%% Returns the stream and the bytes after the frame.
-next_headers(Socket, Buffer) ->
+observe_reset({paused_h2, Parent}, 1, 1) ->
+    Parent ! {pull_cancelled, <<"cancel">>};
+observe_reset(_Scenario, _Number, _StreamId) ->
+    ok.
+
+%% Reads request headers or a stream cancellation with the remaining bytes.
+next_request_event(Socket, Buffer) ->
     case cow_http2:parse(Buffer) of
         {ok, {headers, StreamId, _IsFin, _HeadFin, _HeaderBlock}, Rest} ->
             {ok, StreamId, Rest};
+        {ok, {rst_stream, StreamId, cancel}, Rest} ->
+            {cancel, StreamId, Rest};
         {ok, _Frame, Rest} ->
-            next_headers(Socket, Rest);
+            next_request_event(Socket, Rest);
         {ignore, Rest} ->
-            next_headers(Socket, Rest);
+            next_request_event(Socket, Rest);
         more ->
             case recv(Socket, 0) of
-                {ok, Data} -> next_headers(Socket, <<Buffer/binary, Data/binary>>);
+                {ok, Data} -> next_request_event(Socket, <<Buffer/binary, Data/binary>>);
                 {error, _Reason} -> closed
             end
     end.
 
+respond_stream({paused_h2, _Parent}, Socket, 1, 1) ->
+    %% Two frames in one write exercise data already in flight.
+    send_to(Socket, [ok_headers(1), cow_http2:data(1, nofin, <<"one">>),
+                     cow_http2:data(1, nofin, <<"two">>)]);
+respond_stream({paused_h2, _Parent}, Socket, 1, 3) ->
+    send_to(Socket, [ok_headers(3), cow_http2:data(3, fin, <<"same">>)]);
 respond_stream(<<"h2s_limit_raise">>, Socket, _Number, 1) ->
     send_to(Socket, [ok_headers(1), cow_http2:settings(#{max_concurrent_streams => 10})]);
 respond_stream(<<"h2s_refuse_first">>, Socket, 1, 1) ->

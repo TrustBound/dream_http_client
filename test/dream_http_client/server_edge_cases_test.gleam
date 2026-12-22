@@ -8,8 +8,9 @@ import dream_http_client/client.{
   ConnectFailed, ConnectionError, Goaway, Header, Http11Required, Http2Only,
   HttpFailure, HttpResponse, InternalError, NoError, ProcessDown, ProtocolError,
   RemoteClosed, RequestError, StreamReset, TimedOut, TransportFailure,
-  Unexpected, UnknownErrorCode, host, protocols, scheme, set_connect_timeout,
-  set_end_handler, set_error_handler, start_stream, stream_yielder, timeout,
+  Unexpected, UnknownErrorCode, host, protocols, scheme, set_chunk_handler,
+  set_connect_timeout, set_end_handler, set_error_handler, start_stream,
+  stream_failure_to_string, stream_yielder, timeout,
 }
 import dream_http_client/recorder.{
   Record, directory, get_recordings, mode, start, stop,
@@ -22,7 +23,7 @@ import fixtures/edge_server.{kill_connections, stop_connections, with}
 import fixtures/mock_server.{get}
 import fixtures/temp_directory.{path}
 import gleam/bytes_tree.{to_bit_array}
-import gleam/erlang/process.{new_subject, receive, spawn}
+import gleam/erlang/process.{new_subject, receive, receive_forever, spawn}
 import gleam/http.{Http, Https}
 import gleam/list
 import gleam/result
@@ -411,6 +412,20 @@ pub fn tests() -> TestSuite {
         |> be_equal([Ok(<<"hello">>)])
         |> or_fail_with("The body before the trailers should be yielded")
       }),
+      it("ends a 204 response without a chunk or an error", fn() {
+        // Arrange
+        use port <- with("no_content")
+        let request = edge_server.request(port)
+
+        // Act
+        let items = stream_yielder(request) |> to_list
+
+        // Assert
+        items
+        |> should
+        |> be_equal([])
+        |> or_fail_with("No Content should finish the yielder immediately")
+      }),
       it("yields nothing for an empty body", fn() {
         // Arrange
         let request = get("/empty")
@@ -558,6 +573,30 @@ pub fn tests() -> TestSuite {
       }),
     ]),
     group("start_stream", [
+      it("reports the end of a 204 before any chunk or error", fn() {
+        // Arrange
+        use port <- with("no_content")
+        let events = new_subject()
+        let request =
+          edge_server.request(port)
+          |> set_chunk_handler(fn(_data) {
+            process.send(events, Error("chunk"))
+          })
+          |> set_error_handler(fn(failure) {
+            process.send(events, Error(stream_failure_to_string(failure)))
+          })
+          |> set_end_handler(fn(trailers) { process.send(events, Ok(trailers)) })
+
+        // Act
+        let _handle = start_stream(request)
+        let event = receive_forever(events)
+
+        // Assert
+        event
+        |> should
+        |> be_equal(Ok([]))
+        |> or_fail_with("No Content should end the stream without a body")
+      }),
       it("calls on_stream_end for an empty body", fn() {
         // Arrange
         let ended = new_subject()

@@ -35,16 +35,22 @@ pub type ConnectionSettings {
   )
 }
 
+/// A live pull stream and its optional idle expiry record. The yielder
+/// can still report expiry after the stream process has stopped.
+pub type StreamOwner
+
 /// One event of a pull-based stream, as the stream owner process gives it
 ///
 /// `failure` is `client.StreamFailure`. The type is a parameter because this
 /// module cannot import `client`.
 ///
 /// - `Chunk`: the next part of the body.
+/// - `LastChunk`: the final bytes of a complete response.
 /// - `Done`: the body is complete. `trailers` holds the trailing headers.
 /// - `Failed`: the stream failed.
 pub type StreamEvent(failure) {
   Chunk(data: BitArray)
+  LastChunk(data: BitArray)
   Done(trailers: List(#(String, String)))
   Failed(failure: failure)
 }
@@ -61,14 +67,14 @@ pub fn print_warning(message: String) -> Nil
 /// gives a `TimedOut` failure when no data comes within the timeout of the
 /// request.
 @external(erlang, "dream_http_shim", "fetch_next")
-pub fn load_next_event(owner: Pid) -> StreamEvent(failure)
+pub fn load_next_event(owner: StreamOwner) -> StreamEvent(failure)
 
 /// Get the response headers of a stream that `start_gun_stream` started
 ///
 /// Returns the failure of the stream when the response did not start.
 @external(erlang, "dream_http_shim", "fetch_start_headers")
 pub fn load_start_headers(
-  owner: Pid,
+  owner: StreamOwner,
 ) -> Result(#(Int, List(#(String, String))), failure)
 
 /// Convert an HTTP method to an Erlang atom
@@ -102,8 +108,8 @@ pub fn atomize_method(method: Method) -> Atom {
 /// Start an HTTP streaming request
 ///
 /// Starts a stream owner process that sends the request, follows redirects
-/// and collects the body. Use `fetch_next` with the returned PID to get the
-/// body, and `fetch_start_headers` to get the response headers.
+/// and collects the body. Use `load_next_event` to get each chunk or
+/// `load_start_headers` to get the response headers.
 ///
 /// ## Parameters
 ///
@@ -112,19 +118,21 @@ pub fn atomize_method(method: Method) -> Atom {
 /// - `connect_timeout_ms`: Timeout in milliseconds for the connection
 /// - `autoredirect`: Whether to follow redirects
 /// - `connection_settings`: The protocols and certificate authorities to use
+/// - `pull_settings`: whether to read on demand and how long a reader may pause
 ///
 /// ## Returns
 ///
-/// The PID of the stream owner process.
+/// The handle of the stream owner.
 pub fn start_gun_stream(
   request: Request(BitArray),
   timeout_ms: Int,
   connect_timeout_ms: Int,
   autoredirect: Bool,
   connection_settings: ConnectionSettings,
-) -> Pid {
+  pull_settings: #(Bool, Option(Int)),
+) -> StreamOwner {
   let url = build_url(request)
-  request_stream(
+  start_stream_owner(
     atomize_method(request.method),
     url,
     request.headers,
@@ -133,6 +141,7 @@ pub fn start_gun_stream(
     connect_timeout_ms,
     autoredirect,
     connection_settings,
+    pull_settings,
   )
 }
 
@@ -196,7 +205,7 @@ pub fn build_url(request: Request(BitArray)) -> String {
 }
 
 @external(erlang, "dream_http_shim", "request_stream")
-fn request_stream(
+fn start_stream_owner(
   method: Atom,
   url: String,
   headers: List(#(String, String)),
@@ -205,7 +214,8 @@ fn request_stream(
   connect_timeout_ms: Int,
   autoredirect: Bool,
   connection_settings: ConnectionSettings,
-) -> Pid
+  pull_settings: #(Bool, Option(Int)),
+) -> StreamOwner
 
 fn format_query(request: Request(BitArray)) -> String {
   case request.query {

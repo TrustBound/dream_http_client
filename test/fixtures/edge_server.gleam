@@ -56,6 +56,11 @@ pub fn request(port: Int) -> ClientRequest {
   |> path("/")
 }
 
+/// Wait for the paused response to lose its HTTP/1.1 socket or receive
+/// an HTTP/2 RST_STREAM with the CANCEL code.
+@external(erlang, "edge_server_ffi", "await_cancel")
+pub fn load_cancellation() -> String
+
 /// Wait until the client has a connection to `port` with a request on it,
 /// then kill the connection process. Returns the number of killed
 /// connections.

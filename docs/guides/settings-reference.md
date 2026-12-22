@@ -26,6 +26,8 @@ Set these on a `ClientRequest` with the builder functions. They apply to that re
 | Headers | `headers(request, [Header(..)])`, `add_header(request, name, value)` | `get_headers` | `[]` |
 | Body | `body(request, text)`, `set_body_bits(request, bytes)` | `get_body` | `<<>>` |
 | Timeout: the longest wait for the server, in ms | `timeout(request, ms)` | `get_timeout` | `None`: 30000 |
+| Live yielder read-ahead | `set_pull_on_demand(request)` asks for one chunk per pull | — | 16 chunks initially |
+| Time between pulls, in ms | `set_pull_idle_timeout(request, ms)` returns a `Result` and accepts 1 through 4,294,967,295 | — | No idle deadline |
 | Connect timeout, in ms | `set_connect_timeout(request, ms)` | `get_connect_timeout` | `None`: the transport's `set_default_connect_timeout`, 15000 |
 | Follow redirects (at most 5) | `set_auto_redirect(request, False)` | `get_auto_redirect` | `None`: follow |
 | HTTP version | `protocols(request, Http2Only)` | `get_protocols` | `None`: see [Protocols](#protocols) |

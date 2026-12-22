@@ -58,7 +58,7 @@ To start it, add it as a dev dependency and call `server.start(9876)` before you
 
 ## Which way to stream
 
-The client gives you three ways to read a stream. They all use the same request builder, and they all stream with the same flow control. What differs is which process does the reading.
+The client gives you three ways to read a stream. They share a request builder. Choose who reads the data and whether you need to control each read.
 
 | Your situation | Use | Why |
 |:---|:---|:---|
@@ -72,7 +72,7 @@ This guide covers the first two.
 
 ## Step 1: Read a stream chunk by chunk
 
-Start with the yielder. `stream_yielder()` sends the request and gives you a `Yielder` with one item for each chunk of the body. Here's a complete program that prints each chunk as it arrives, with its size:
+Start with the yielder. `stream_yielder()` gives you a `Yielder` with one item for each chunk of the body. The first pull sends the request. A 204 No Content response finishes without a chunk or an error. Here's a complete program that prints each chunk as it arrives, with its size:
 
 ### Print each chunk as it arrives <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/guide_streaming_print_chunks.gleam#L5-L35"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -476,26 +476,51 @@ Here's what the cancel does:
 - Chunks that a callback already sent to your process stay in your mailbox. The cancel stops new ones, not the ones that already arrived. Drain them or ignore them.
 - A second cancel, or a cancel of a stream that already ended, does nothing.
 
-With the yielder there's no handle. You stop by not taking more items, for example with `yielder.take(1)`. The request then stays open until the process that read it stops, and only then does the client cancel it. In a short-lived process that's fine. In a long-running one, use `start_stream()` so you can cancel the stream when you're done.
+A yielder has no cancel handle. If you only read the first chunk of an unfinished response, the request can stay open until the process that took that chunk exits. For immediate cancellation, use `start_stream()` with its handle. For automatic cleanup after a pause, set a [reader idle timeout](#timeouts-on-a-long-stream).
 
 For a `start_inbox_stream` stream, the matching function is `stop_stream(request_id)`. It waits until the stream has stopped, so no message of that stream arrives after it returns.
 
 ## How fast the client reads
 
-You don't have to do anything to get flow control, but it helps to know what it does, because it changes how a slow consumer behaves.
+Dream uses Gun to read the network. By default Dream asks Gun for 16 chunks up front, then one more as you take each chunk. This lets a download keep moving while your app writes to disk.
 
-The client reads the response from the server only as fast as you take chunks. With the yielder, that's each time you take an item. With callbacks, it's each time `set_chunk_handler` returns. At most 16 chunks wait in memory. The rest of the response waits in the network, and the server slows down to match your pace.
+If the app processes a model response one chunk at a time, use `set_pull_on_demand`. The first pull requests one chunk. Dream waits for the next pull before asking Gun for another. Pass the configured request to `stream_yielder`.
 
-Here's what you'll see:
+### Read on demand <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_pull.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
-- **Memory stays flat.** A large download that you write to disk holds at most 16 chunks in memory at a time, however large the file is, and even when your disk is slower than the network.
-- **A slow consumer slows the server.** If your code needs 50 ms per chunk, the stream runs at that pace. A slow callback doesn't fill memory, and it doesn't cause a timeout either, because the timeout only runs while the client waits for the server. It never runs while it waits for your code.
-- **A slow consumer gets bigger chunks.** While your code is busy, data piles up in the network buffers. When the client reads again, one chunk can hold what the server sent in several writes. That's the reason Step 2 needs a buffer.
-- **Long streams close their HTTP/1.1 connection.** After a stream of 16 chunks or more over HTTP/1.1, the client closes the connection instead of reusing it. A shorter stream leaves the connection for the next request. HTTP/2 connections stay open.
+```gleam
+import dream_http_client/client.{type ClientRequest, set_pull_on_demand}
+
+pub fn set_download_policy(request: ClientRequest) -> ClientRequest {
+  request |> set_pull_on_demand
+}
+```
+
+- **Buffering.** The setting controls how often Dream asks for data. Gun can still receive HTTP/2 frames already in flight, and the operating system can buffer bytes. A chunk can contain several writes or part of one. Keep the line buffer from Step 2.
+- **Connections.** Gun can finish an HTTP/1.1 response with its socket paused. Dream retires the socket after a response with data in on-demand mode, or after 16 or more data messages in the default mode. HTTP/2 can reuse its connection.
+- **Other readers.** Callback and inbox streams keep their existing read-ahead. Playback reads a recording without opening a connection. Neither pull setting changes these paths.
 
 ## Timeouts on a long stream
 
-`timeout(ms)` sets the request timeout, and its default is 30 seconds. For a stream, it limits how long the client waits for the server, not how long the whole stream may run. The clock starts again with each chunk. So a stream can run for hours with a 30-second timeout, as long as the server never goes quiet for 30 seconds while you wait for the next chunk.
+`timeout(ms)` limits how long Dream waits for the server on each read. The default is 30 seconds. A stream can run for hours as long as the server responds within that time on each read.
+
+`set_pull_idle_timeout` applies only while a live yielder waits for **your app** to ask for the next chunk. It works with either reading mode. Omit it to allow pauses of any length. Choose a duration longer than the work your app does between reads. Values outside 1 through 4,294,967,295 milliseconds return `Error(Invalid(message, milliseconds))` before any network activity.
+
+### Set the allowed pause between reads <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_pull_idle.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_errors.{type Error}
+import dream_http_client/client.{type ClientRequest, set_pull_idle_timeout}
+
+pub fn set_reader_pause(
+  request: ClientRequest,
+  milliseconds: Int,
+) -> Result(ClientRequest, Error(Int)) {
+  request |> set_pull_idle_timeout(milliseconds)
+}
+```
+
+On `Ok(request)`, pass the request to `stream_yielder`. The idle timer starts when Dream hands you a chunk with more to come. It stops when you ask for the next chunk. If it expires, Dream closes the unfinished HTTP/1.1 connection or cancels just the HTTP/2 stream. Your next pull gives `Error(TransportFailure(TimedOut(milliseconds)))` once, then the yielder ends. A partial response is never saved as a complete recording.
 
 This program reads `/stream/slow`, which runs for 10 seconds, with a 3-second timeout:
 
@@ -690,9 +715,9 @@ So a recording can test how your code handles an error status or a timeout. It c
 
 **Not waiting for a background stream.** *Symptom:* a script exits with half a file, or a test checks the result before the stream ends. *Fix:* `start_stream()` returns before the stream does. Wait for a message from `set_end_handler` and `set_error_handler`, as in [Step 4](#step-4-stream-in-the-background-with-callbacks), or call `run_until_stream_ends(handle)`.
 
-**A callback that blocks.** *Symptom:* a stream that used to take seconds takes minutes. *Fix:* flow control makes the stream run at the pace of `set_chunk_handler`. That keeps memory flat, but it also means a slow callback, such as a database write for each chunk, slows the whole stream. Do the slow work in batches, or hand each chunk to another process.
+**A callback that blocks.** *Symptom:* a stream that used to take seconds takes minutes. *Fix:* flow control makes the stream run at the pace of `set_chunk_handler`. A database write in each callback can slow the whole stream. Do the slow work in batches, or hand each chunk to another process.
 
-**Leaving a stream running.** *Symptom:* connections stay busy after your code has what it needs. *Fix:* a `start_stream()` stream runs until it ends, even after the process that started it stops, so cancel it with `stop_stream_handle`. A yielder that you stop reading keeps its request open until its process stops.
+**Leaving a stream running.** *Symptom:* connections stay busy after your code has what it needs. *Fix:* a `start_stream()` stream runs until it ends, even after the process that started it stops, so cancel it with `stop_stream_handle`. A long-lived process can use `set_pull_idle_timeout` to release an unfinished yielder after a pause.
 
 ## Where to go next
 
