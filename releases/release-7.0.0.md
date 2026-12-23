@@ -52,7 +52,7 @@ pub fn log_line(error: TransportError) -> String {
 
 ## Testing
 
-The full suite passed 822 tests with 1,389 of 1,389 executable source lines covered on Gleam 1.19.2 and OTP 29. It exercises local HTTP, TLS, streaming, playback and the new error conversions. The pull tests verify demand on both HTTP versions, idle cancellation, connection reuse and empty 204 responses. The documentation check verified 209 Gleam blocks.
+On a Mac13,1, the full suite passed 822 tests with 1,389 of 1,389 executable source lines covered on Gleam 1.19.2 and OTP 29. It exercises local HTTP, TLS, streaming, playback and the new error conversions. The pull tests verify demand on both HTTP versions, idle cancellation, connection reuse and empty 204 responses. The documentation check verified 209 Gleam blocks.
 
 ## Upgrading
 
