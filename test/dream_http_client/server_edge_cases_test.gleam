@@ -5,12 +5,13 @@
 //// own `edge_server` on a free port.
 
 import dream_http_client/client.{
-  ConnectFailed, ConnectionError, Goaway, Header, Http11Required, Http2Only,
-  HttpFailure, HttpResponse, InternalError, NoError, ProcessDown, ProtocolError,
-  RemoteClosed, RequestError, StreamReset, TimedOut, TransportFailure,
-  Unexpected, UnknownErrorCode, host, protocols, scheme, set_chunk_handler,
-  set_connect_timeout, set_end_handler, set_error_handler, start_stream,
-  stream_failure_to_string, stream_yielder, timeout,
+  type ClientRequest, type StreamFailure, ConnectFailed, ConnectionError, Goaway,
+  Header, Http11Required, Http2Only, HttpFailure, HttpResponse, InternalError,
+  NoError, ProcessDown, ProtocolError, RemoteClosed, RequestError, StreamReset,
+  TimedOut, TransportFailure, Unexpected, UnknownErrorCode, host, protocols,
+  scheme, set_chunk_handler, set_connect_timeout, set_end_handler,
+  set_error_handler, start_stream, stream_failure_to_string, stream_yielder,
+  timeout,
 }
 import dream_http_client/recorder.{
   Record, directory, get_recordings, mode, start, stop,
@@ -19,7 +20,9 @@ import dream_http_client/recording.{BlockingResponse, StreamingResponse}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/edge_server.{kill_connections, stop_connections, with}
+import fixtures/edge_server.{
+  kill_connections, load_cancellation, stop_connections, with,
+}
 import fixtures/mock_server.{get}
 import fixtures/temp_directory.{path}
 import gleam/bytes_tree.{to_bit_array}
@@ -95,7 +98,7 @@ pub fn tests() -> TestSuite {
       it("times out when the server never answers", fn() {
         // Arrange
         use port <- with("silent")
-        let request = edge_server.request(port) |> timeout(200)
+        let request = create_silent_request(port)
 
         // Act
         let result = client.send(request)
@@ -573,6 +576,92 @@ pub fn tests() -> TestSuite {
       }),
     ]),
     group("start_stream", [
+      it("cancels an HTTP/2 stream that times out before headers", fn() {
+        // Arrange
+        use port <- with("waiting_h2")
+        let request = create_silent_request(port) |> protocols(Http2Only)
+
+        // Act
+        let failure = start_failed_stream(request)
+        let observed = #(failure, load_cancellation())
+
+        // Assert
+        observed
+        |> should
+        |> be_equal(#(TransportFailure(TimedOut(200)), "cancel"))
+        |> or_fail_with("The timeout should also reset the stream")
+      }),
+      it("keeps a chunked error body after early hints and trailers", fn() {
+        // Arrange
+        use port <- with("hints_then_error")
+        let request = edge_server.request(port)
+
+        // Act
+        let failure = start_failed_stream(request) |> stream_failure_to_string
+
+        // Assert
+        failure
+        |> should
+        |> be_equal("HTTP 500: helloworld")
+        |> or_fail_with("A 103 must not replace the final response")
+      }),
+      it("reports a connection process killed before headers", fn() {
+        // Arrange
+        use port <- with("silent")
+        let errors = new_subject()
+        let request =
+          edge_server.request(port)
+          |> set_error_handler(fn(failure) { process.send(errors, failure) })
+        let _handle = start_stream(request)
+
+        // Act
+        let killed = kill_connections(port)
+        let observed = #(killed, receive_forever(errors))
+
+        // Assert
+        observed
+        |> should
+        |> be_equal(#(1, TransportFailure(ProcessDown("killed"))))
+        |> or_fail_with("A callback should keep the connection exit reason")
+      }),
+      it("reports an HTTP/2 stream reset before headers", fn() {
+        // Arrange
+        use port <- with("h2_rst")
+        let request = edge_server.request(port) |> protocols(Http2Only)
+
+        // Act
+        let failure = start_failed_stream(request)
+
+        // Assert
+        failure
+        |> should
+        |> be_equal(
+          TransportFailure(StreamReset(
+            code: InternalError,
+            description: "Stream reset by server.",
+          )),
+        )
+        |> or_fail_with("A reset affects one stream")
+      }),
+      it("reports an HTTP/2 connection error before headers", fn() {
+        // Arrange
+        use port <- with("h2_error_before_headers")
+        let request = edge_server.request(port) |> protocols(Http2Only)
+
+        // Act
+        let failure = start_failed_stream(request)
+
+        // Assert
+        failure
+        |> should
+        |> be_equal(
+          TransportFailure(ConnectionError(
+            code: ProtocolError,
+            description: connection_error_description,
+          )),
+        )
+        |> or_fail_with("Invalid framing affects the whole connection")
+      }),
       it("reports the end of a 204 before any chunk or error", fn() {
         // Arrange
         use port <- with("no_content")
@@ -698,4 +787,17 @@ pub fn tests() -> TestSuite {
       }),
     ]),
   ])
+}
+
+fn create_silent_request(port: Int) -> ClientRequest {
+  edge_server.request(port) |> timeout(200)
+}
+
+fn start_failed_stream(request: ClientRequest) -> StreamFailure {
+  let errors = new_subject()
+  let _handle =
+    request
+    |> set_error_handler(fn(failure) { process.send(errors, failure) })
+    |> start_stream()
+  receive_forever(errors)
 }

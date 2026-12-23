@@ -19,7 +19,8 @@
 
 -export([listen_tcp/2, listen_tls/4, handle_tls/3, handle_tcp/3]).
 -export([start/1, start_tls/3, stop/1, kill_connections/1, stop_connections/1, flood_sent/1,
-         requests_received/1, await_cancel/0, suspend_connections/1, lose_connections/1]).
+         requests_received/1, await_request/0, await_settings/0, send_settings/1,
+         await_cancel/0, suspend_connections/1, lose_connections/1]).
 
 start(Scenario) ->
     Parent = self(),
@@ -30,9 +31,22 @@ start(Scenario) ->
 
 %% Hold the first response open until the reader or its idle timer
 %% cancels it. Report the wire event before the reader asks for more.
+observe(<<"pending_settings">>, Parent) -> {pending_settings, Parent};
+observe(<<"waiting_http">>, Parent) -> {waiting_http, Parent};
+observe(<<"waiting_h2">>, Parent) -> {waiting_h2, Parent};
 observe(<<"paused_http">>, Parent) -> {paused_http, Parent};
 observe(<<"paused_h2">>, Parent) -> {paused_h2, Parent};
 observe(Scenario, _Parent) -> Scenario.
+
+await_settings() ->
+    receive {waiting_settings, Peer} -> Peer end.
+
+send_settings(Peer) ->
+    Peer ! send_settings,
+    nil.
+
+await_request() ->
+    receive request_received -> nil end.
 
 await_cancel() ->
     receive {pull_cancelled, Event} -> Event end.
@@ -106,6 +120,17 @@ accept_loop(Socket, Scenario, Number) ->
     Handler ! go,
     accept_loop(Socket, Scenario, Number + 1).
 
+serve({pending_settings, _Parent} = Scenario, Socket, Number) ->
+    serve_h2_streams(Scenario, {gen_tcp, Socket}, Number);
+serve({waiting_http, Parent}, Socket, 1) ->
+    ok = read_request(Socket, <<>>),
+    Parent ! request_received,
+    {error, closed} = gen_tcp:recv(Socket, 0),
+    Parent ! {pull_cancelled, <<"closed">>};
+serve({waiting_http, Parent}, Socket, 2) ->
+    serve({paused_http, Parent}, Socket, 2);
+serve({waiting_h2, _Parent} = Scenario, Socket, Number) ->
+    serve_h2_streams(Scenario, {gen_tcp, Socket}, Number);
 serve({paused_http, Parent}, Socket, 1) ->
     ok = read_request(Socket, <<>>),
     send(Socket, <<"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\none\r\n">>),
@@ -257,6 +282,9 @@ respond(<<"sixteen_parts">>, Socket) ->
     send(Socket, [<<"HTTP/1.1 200 OK\r\n">>,
                   <<"content-length: 16\r\n\r\n">>]),
     send_parts(Socket, 16);
+respond(<<"hints_then_error">>, Socket) ->
+    send(Socket, <<"HTTP/1.1 103 Early Hints\r\n\r\n">>),
+    respond(<<"error_parts">>, Socket);
 respond(<<"error_parts">>, Socket) ->
     send(Socket, [<<"HTTP/1.1 500 Internal Server Error\r\n">>,
                   <<"transfer-encoding: chunked\r\n">>,
@@ -369,6 +397,8 @@ respond_h2(<<"h2_close">>, Socket, _StreamId) ->
     gen_tcp:close(Socket);
 respond_h2(<<"h2_goaway">>, Socket, _StreamId) ->
     send(Socket, cow_http2:goaway(0, no_error, <<>>));
+respond_h2(<<"h2_error_before_headers">>, Socket, _StreamId) ->
+    send(Socket, cow_http2:data(0, fin, <<>>));
 respond_h2(<<"h2_connection_error">>, Socket, StreamId) ->
     %% A DATA frame on stream 0 is a connection error (RFC 7540 6.1).
     send(Socket, [ok_headers(StreamId), cow_http2:data(0, fin, <<>>)]).
@@ -399,6 +429,12 @@ serve_h2_streams(<<"h2s_no_settings">>, Socket, _Number) ->
     exit(normal);
 serve_h2_streams(Scenario, Socket, Number) ->
     {ok, <<"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n">>} = recv(Socket, 24),
+    case Scenario of
+        {pending_settings, Parent} ->
+            Parent ! {waiting_settings, self()},
+            receive send_settings -> ok end;
+        _ -> ok
+    end,
     send_to(Socket, [cow_http2:settings(initial_settings(Scenario)), cow_http2:settings_ack()]),
     stream_loop(Scenario, Socket, Number, <<>>).
 
@@ -418,6 +454,8 @@ stream_loop(Scenario, Socket, Number, Buffer) ->
             exit(normal)
     end.
 
+observe_reset({waiting_h2, Parent}, 1, 1) ->
+    Parent ! {pull_cancelled, <<"cancel">>};
 observe_reset({paused_h2, Parent}, 1, 1) ->
     Parent ! {pull_cancelled, <<"cancel">>};
 observe_reset(_Scenario, _Number, _StreamId) ->
@@ -441,6 +479,14 @@ next_request_event(Socket, Buffer) ->
             end
     end.
 
+respond_stream({pending_settings, _Parent}, Socket, Number, StreamId) ->
+    %% The first request after cancellation must still have stream ID 1.
+    Identity = [integer_to_binary(Number), <<"/">>, integer_to_binary(StreamId)],
+    send_to(Socket, [ok_headers(StreamId), cow_http2:data(StreamId, fin, Identity)]);
+respond_stream({waiting_h2, Parent}, _Socket, 1, 1) ->
+    Parent ! request_received;
+respond_stream({waiting_h2, Parent}, Socket, 1, 3) ->
+    respond_stream({paused_h2, Parent}, Socket, 1, 3);
 respond_stream({paused_h2, _Parent}, Socket, 1, 1) ->
     %% Two frames in one write exercise data already in flight.
     send_to(Socket, [ok_headers(1), cow_http2:data(1, nofin, <<"one">>),
