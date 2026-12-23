@@ -46,13 +46,15 @@ pub fn log_line(error: TransportError) -> String {
 
 ## Bug Fixes
 
+- A callback stopped while waiting for headers cancels the HTTP/1.1 request or resets just its HTTP/2 stream. A callback that times out before headers also resets its HTTP/2 stream.
+
 - The last chunk of a completed response releases the connection even when the reader stops before the final `Done` step.
 
 - HTTP/1.1 connections now get the configured `set_closing_timeout`. Before, the pool passed it only to the HTTP/2 options of gun, so an HTTP/1.1 connection closed 15 seconds after a server answered `Connection: close`, even while a long stream was still running.
 
 ## Testing
 
-On a Mac13,1, the full suite passed 822 tests with 1,389 of 1,389 executable source lines covered on Gleam 1.19.2 and OTP 29. It exercises local HTTP, TLS, streaming, playback and the new error conversions. The pull tests verify demand on both HTTP versions, idle cancellation, connection reuse and empty 204 responses. The documentation check verified 209 Gleam blocks.
+On a Mac13,1, the full suite passed 830 tests with 1,411 of 1,411 executable source lines covered on Gleam 1.19.2 and OTP 29. It exercises local HTTP, TLS, streaming, playback and the new error conversions. The pull tests verify demand on both HTTP versions, idle cancellation, connection reuse and empty 204 responses. The documentation check verified 209 Gleam blocks.
 
 ## Upgrading
 

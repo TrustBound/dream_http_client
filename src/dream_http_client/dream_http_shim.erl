@@ -56,13 +56,13 @@ request_options(Flow) -> #{flow => Flow}.
 open_response(_Request, Redirects) when Redirects >= ?MAX_REDIRECTS ->
     {error, {unexpected, <<"Too many redirects (max 5)">>}};
 open_response(Request, Redirects) ->
-    #{method := Method, url := Url, body := Body, timeout := TimeoutMs,
+    #{method := Method, url := Url, body := Body,
       auto_redirect := AutoRedirect, flow := Flow} = Request,
     case open_stream(Request, 1) of
         {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders} = Response ->
             case AutoRedirect andalso redirect_location(Status, RespHeaders) of
                 {ok, Location} ->
-                    _ = finish_body(Lease, IsFin, Flow, await_body(ConnPid, StreamRef, IsFin, TimeoutMs, Flow)),
+                    _ = finish_body(Lease, IsFin, Flow, await_body(ConnPid, StreamRef, IsFin, Request)),
                     Next = Request#{url := uri_string:resolve(Location, Url),
                                     method := redirect_method(Status, Method),
                                     body := redirect_body(Status, Body)},
@@ -87,9 +87,10 @@ open_stream(Request, RetriesLeft) ->
             GunOpts = build_gun_opts(TimeoutMs, ConnectTimeoutMs, Settings),
             case get_or_open_connection(Scheme, Host, Port, GunOpts) of
                 {ok, ConnPid, _Protocol, Lease} ->
+                    check_owner(Request, Lease),
                     StreamRef = gun:request(ConnPid, method_binary(Method), PathQs, Headers, Body,
                                             request_options(Flow)),
-                    case await_final_response(ConnPid, StreamRef, TimeoutMs) of
+                    case await_final_response(ConnPid, StreamRef, Request) of
                         {response, IsFin, Status, RespHeaders} ->
                             {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders};
                         {error, Reason} ->
@@ -109,34 +110,82 @@ open_stream(Request, RetriesLeft) ->
             {error, transport_error(Reason, TimeoutMs)}
     end.
 
+%% A callback can stop while the translator waits for a pool slot. In
+%% that case the lease is still unused and no request should go out.
+check_owner(#{owner := Owner}, Lease) ->
+    case is_process_alive(Owner) of
+        true -> ok;
+        false ->
+            dream_http_conn_manager:release(Lease),
+            exit(normal)
+    end;
+check_owner(_Request, _Lease) ->
+    ok.
+
+%% gun:await cannot observe the linked callback or inbox worker exiting.
+%% During startup, listen for that exit alongside Gun's events. Each wait
+%% uses the request's existing timeout, including after an interim reply.
+await_part(ConnPid, StreamRef, #{owner := Owner, timeout := TimeoutMs}) ->
+    Monitor = erlang:monitor(process, ConnPid),
+    try
+        receive
+            {'EXIT', Owner, _Reason} ->
+                %% The pool monitors this translator and reclaims its lease.
+                gun:cancel(ConnPid, StreamRef),
+                exit(normal);
+            {gun_inform, ConnPid, StreamRef, Status, Headers} ->
+                {inform, Status, Headers};
+            {gun_response, ConnPid, StreamRef, IsFin, Status, Headers} ->
+                {response, IsFin, Status, Headers};
+            {gun_data, ConnPid, StreamRef, IsFin, Data} ->
+                {data, IsFin, Data};
+            {gun_trailers, ConnPid, StreamRef, Trailers} ->
+                {trailers, Trailers};
+            {gun_error, ConnPid, StreamRef, Reason} ->
+                {error, {stream_error, Reason}};
+            {gun_error, ConnPid, Reason} ->
+                {error, {connection_error, Reason}};
+            {'DOWN', Monitor, process, ConnPid, Reason} ->
+                {error, {down, Reason}}
+        after TimeoutMs ->
+            %% Abandoning a lease alone leaves the HTTP/2 stream running.
+            gun:cancel(ConnPid, StreamRef),
+            {error, timeout}
+        end
+    after
+        erlang:demonitor(Monitor, [flush])
+    end;
+await_part(ConnPid, StreamRef, #{timeout := TimeoutMs}) ->
+    gun:await(ConnPid, StreamRef, TimeoutMs).
+
 %% Waits for the final response of a request. A server can send one or
 %% more 1xx responses first, for example 103 Early Hints (RFC 9110, section
 %% 15.2). They are not the answer to the request, so the client skips them.
 %% The timeout starts again after each one.
-await_final_response(ConnPid, StreamRef, TimeoutMs) ->
-    case gun:await(ConnPid, StreamRef, TimeoutMs) of
-        {inform, _Status, _Headers} -> await_final_response(ConnPid, StreamRef, TimeoutMs);
+await_final_response(ConnPid, StreamRef, Request) ->
+    case await_part(ConnPid, StreamRef, Request) of
+        {inform, _Status, _Headers} -> await_final_response(ConnPid, StreamRef, Request);
         Result -> Result
     end.
 
 %% Reads the whole body of a response.
-await_body(_ConnPid, _StreamRef, fin, _TimeoutMs, _Flow) ->
+await_body(_ConnPid, _StreamRef, fin, _Request) ->
     {ok, <<>>};
-await_body(ConnPid, StreamRef, nofin, TimeoutMs, infinity) ->
+await_body(ConnPid, StreamRef, nofin, #{timeout := TimeoutMs, flow := infinity}) ->
     case gun:await_body(ConnPid, StreamRef, TimeoutMs) of
         {ok, Body, _Trailers} -> {ok, Body};
         Result -> Result
     end;
-await_body(ConnPid, StreamRef, nofin, TimeoutMs, _Flow) ->
-    await_flow_body(ConnPid, StreamRef, TimeoutMs, <<>>).
+await_body(ConnPid, StreamRef, nofin, Request) ->
+    await_flow_body(ConnPid, StreamRef, Request, <<>>).
 
 %% Reads the whole body of a response that has flow control: each data
 %% message allows the next one.
-await_flow_body(ConnPid, StreamRef, TimeoutMs, Acc) ->
-    case gun:await(ConnPid, StreamRef, TimeoutMs) of
+await_flow_body(ConnPid, StreamRef, Request, Acc) ->
+    case await_part(ConnPid, StreamRef, Request) of
         {data, nofin, Data} ->
             gun:update_flow(ConnPid, StreamRef, 1),
-            await_flow_body(ConnPid, StreamRef, TimeoutMs, <<Acc/binary, Data/binary>>);
+            await_flow_body(ConnPid, StreamRef, Request, <<Acc/binary, Data/binary>>);
         {data, fin, Data} ->
             {ok, <<Acc/binary, Data/binary>>};
         {trailers, _Trailers} ->
@@ -195,7 +244,7 @@ request_sync(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedire
                       infinity),
     case open_response(Request, 0) of
         {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders} ->
-            case finish_body(Lease, await_body(ConnPid, StreamRef, IsFin, TimeoutMs, infinity)) of
+            case finish_body(Lease, await_body(ConnPid, StreamRef, IsFin, Request)) of
                 {ok, RespBody} ->
                     {DecompBody, CleanHeaders} = maybe_decompress_response(RespBody, RespHeaders),
                     {ok, {Status, CleanHeaders, DecompBody}};
@@ -212,13 +261,13 @@ request_sync(Method, Url, Headers, Body, TimeoutMs, ConnectTimeoutMs, AutoRedire
 
 %% Returns the head of a 2xx response and the lease on its connection, or
 %% {error, StreamFailure}.
-open_streaming_response(Request = #{timeout := TimeoutMs, flow := Flow}) ->
+open_streaming_response(Request = #{flow := Flow}) ->
     case open_response(Request, 0) of
         {ok, _ConnPid, _StreamRef, _Lease, _IsFin, Status, _RespHeaders} = Response
                 when Status >= 200, Status < 300 ->
             Response;
         {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders} ->
-            Body = case finish_body(Lease, IsFin, Flow, await_body(ConnPid, StreamRef, IsFin, TimeoutMs, Flow)) of
+            Body = case finish_body(Lease, IsFin, Flow, await_body(ConnPid, StreamRef, IsFin, Request)) of
                 {ok, FullBody} -> FullBody;
                 {error, _Reason} -> <<>>
             end,
@@ -426,7 +475,7 @@ grant_next(Translator) ->
 
 translator_init(Request = #{timeout := TimeoutMs}, StreamPid) ->
     process_flag(trap_exit, true),
-    case open_streaming_response(Request) of
+    case open_streaming_response(Request#{owner => StreamPid}) of
         {ok, ConnPid, StreamRef, Lease, IsFin, Status, RespHeaders} ->
             watch_connection(ConnPid),
             StreamPid ! {http, {translator_start, Status, gleam_headers(RespHeaders)}},
