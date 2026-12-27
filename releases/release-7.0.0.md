@@ -14,6 +14,12 @@ This major release also changes stream startup, recorder errors and the names of
 
 ## What's New
 
+### Set a method with the client import
+
+Use `client.new() |> client.method(client.post)` to build a POST request.
+The client exports constants for all nine standard HTTP methods. Code that
+already passes a `gleam/http.Method` can keep doing so.
+
 ### Control how a live yielder reads
 
 For a reader that processes one chunk at a time, pipe the request through `client.set_pull_on_demand`. This asks Gun for one chunk on each pull. HTTP/2 and the operating system can still buffer data. HTTP/1.1 connections that delivered data in this mode are retired after the response.

@@ -124,7 +124,10 @@ import gleam/erlang/process.{
   selector_receive_forever, self, sleep, spawn_unlinked,
 }
 import gleam/erlang/reference.{type Reference}
-import gleam/http.{type Method, type Scheme, Get, Https}
+import gleam/http.{
+  type Method, type Scheme, Connect, Delete, Get, Head, Https, Options, Patch,
+  Post, Put, Trace,
+}
 import gleam/http/request
 import gleam/int.{max}
 import gleam/list.{flat_map, reverse}
@@ -132,6 +135,33 @@ import gleam/option.{type Option, None, Some, then, unwrap}
 import gleam/result.{map_error, replace_error, try}
 import gleam/string.{join}
 import gleam/yielder.{type Step, type Yielder, Next, single, unfold}
+
+/// The HTTP GET method. Pass this value to `method`.
+pub const get: Method = Get
+
+/// The HTTP POST method. Pass this value to `method`.
+pub const post: Method = Post
+
+/// The HTTP PATCH method. Pass this value to `method`.
+pub const patch: Method = Patch
+
+/// The HTTP PUT method. Pass this value to `method`.
+pub const put: Method = Put
+
+/// The HTTP DELETE method. Pass this value to `method`.
+pub const delete: Method = Delete
+
+/// The HTTP HEAD method. Pass this value to `method`.
+pub const head: Method = Head
+
+/// The HTTP OPTIONS method. Pass this value to `method`.
+pub const options: Method = Options
+
+/// The HTTP TRACE method. Pass this value to `method`.
+pub const trace: Method = Trace
+
+/// The HTTP CONNECT method. Pass this value to `method`.
+pub const connect: Method = Connect
 
 /// HTTP header
 ///
@@ -1329,7 +1359,8 @@ pub fn new() -> ClientRequest {
 
 /// Set the HTTP method for the request
 ///
-/// Configures the HTTP method (GET, POST, PUT, DELETE, etc.) for the request.
+/// Use the client constants such as `post` or pass a `gleam/http.Method`
+/// directly. Both forms use the same type, including custom methods.
 ///
 /// ## Parameters
 ///
@@ -1345,12 +1376,11 @@ pub fn new() -> ClientRequest {
 /// ### Set the method <a href="https://github.com/TrustBound/dream_http_client/blob/7.0.0/test/snippets/doc_client_method.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```gleam
-/// import dream_http_client/client.{type ClientRequest, method, new}
-/// import gleam/http.{Post}
+/// import dream_http_client/client.{type ClientRequest, method, new, post}
 ///
 /// pub fn post_request() -> ClientRequest {
 ///   new()
-///   |> method(Post)
+///   |> method(post)
 /// }
 /// ```
 pub fn method(
