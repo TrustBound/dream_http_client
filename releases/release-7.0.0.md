@@ -1,6 +1,6 @@
 # dream_http_client 7.0.0 Release Notes
 
-**Release Date:** not released yet
+**Release Date:** Unreleased
 
 This release adds `client.transport_error_to_error`. It maps a `TransportError` to `dream_errors.Error`, the error type that the Dream packages share. An app that uses several Dream packages can then handle their errors with one type.
 
@@ -60,7 +60,7 @@ pub fn log_line(error: TransportError) -> String {
 
 ## Testing
 
-On a Mac13,1, the full suite passed 830 tests with 1,411 of 1,411 executable source lines covered on Gleam 1.19.2 and OTP 29. It exercises local HTTP, TLS, streaming, playback and the new error conversions. The pull tests verify demand on both HTTP versions, idle cancellation, connection reuse and empty 204 responses. The documentation check verified 209 Gleam blocks.
+On a Mac13,1 running macOS 27.2.1, Gleam 1.19.2 and Erlang/OTP 28, all 839 tests passed and covered 1,411 of 1,411 executable source lines. The suite checks all nine method constants. It also exercises local HTTP, TLS, streaming, playback and the new error conversions. The pull tests verify demand on both HTTP versions, idle cancellation, connection reuse and empty 204 responses. The documentation check verified 209 Gleam blocks.
 
 ## Upgrading
 
@@ -97,7 +97,7 @@ Replace the names below wherever you import or call them. The old names have bee
 | client | `max_concurrent_streams` | `set_max_concurrent_streams` |
 | client | `initial_connection_window_size` | `set_initial_connection_window_size` |
 | client | `initial_stream_window_size` | `set_initial_stream_window_size` |
-| client | `set_closing_timeout` | `set_closing_timeout` |
+| client | `closing_timeout` | `set_closing_timeout` |
 | client | `log_level` | `set_log_level` |
 | client | `default_certificate_authority_file` | `set_default_certificate_authority_file` |
 | client | `configure_transport` | `apply_transport_config` |
